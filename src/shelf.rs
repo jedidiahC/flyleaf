@@ -1,0 +1,729 @@
+//! The library screen.
+use crate::{
+    app::{Folio, icon_button},
+    cover::cover,
+    library::{Book, Format},
+    theme::{Mode, Tint, alpha, bar},
+};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListOffset, ListState, Rgba,
+    SharedString, Window, div, list, prelude::*, px, rgb,
+};
+
+const SIDEBAR: f32 = 232.;
+const RAIL: f32 = 36.;
+const TOOLBAR: f32 = 72.;
+const MIN_COVER: f32 = 148.;
+const GAP: f32 = 26.;
+
+/// How the grid divides up the window.
+struct Grid {
+    inset: f32,
+    cols: usize,
+    cover: f32,
+}
+
+impl Grid {
+    fn row(&self) -> f32 {
+        self.cover * 1.5 + 48.
+    }
+}
+
+pub fn commas(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn size_label(bytes: u64) -> String {
+    match bytes {
+        0 => "empty".into(),
+        1..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.),
+    }
+}
+
+fn count(n: usize) -> String {
+    format!("{} {}", commas(n), if n == 1 { "book" } else { "books" })
+}
+
+impl Folio {
+    fn grid(&self, window: &Window) -> Grid {
+        let w = window.viewport_size().width.as_f32();
+        let inset = if w < 1180. { 28. } else { 40. };
+        let room = w - self.sidebar_width(window) - inset * 2.;
+        let cols = (((room + GAP) / (MIN_COVER + GAP)) as usize).max(1);
+        Grid { inset, cols, cover: ((room - GAP * (cols - 1) as f32) / cols as f32).floor() }
+    }
+
+    fn sidebar_width(&self, window: &Window) -> f32 {
+        if window.viewport_size().width.as_f32() < 1180. { 216. } else { SIDEBAR }
+    }
+
+    fn last_opened(&self) -> Vec<&Book> {
+        let mut open: Vec<_> =
+            self.books.iter().filter_map(|b| Some((self.progress(b)?.opened_at, b))).collect();
+        open.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        open.into_iter().map(|(_, b)| b).take(5).collect()
+    }
+
+    pub fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        if self.state.root.is_none() {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(crate::app::heading("Where are your books?"))
+                .child(div().text_color(t.ink2).child("Pick a folder. Nothing in it is moved, copied or changed."))
+                .child(
+                    div()
+                        .id("choose")
+                        .px_4()
+                        .h(px(36.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(t.sel)
+                        .text_color(t.sel_ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .child("Choose a folder")
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                )
+                .into_any_element();
+        }
+
+        let g = self.grid(window);
+        let rows = self.shown.len().div_ceil(g.cols);
+        // Item 0 is the continue-reading band, item 1 the toolbar's slot, then rows of covers.
+        if self.grid_shape != (g.cols, self.shown.len()) {
+            self.grid_shape = (g.cols, self.shown.len());
+            self.grid = ListState::new(rows + 3, ListAlignment::Top, px(600.))
+                .with_uniform_item_height(px(g.row()));
+        }
+        let stuck = self.grid.logical_scroll_top().item_ix >= 1;
+        let toolbar = self.toolbar(&g, window, cx);
+        let (resting, floating) = if stuck { (None, Some(toolbar)) } else { (Some(toolbar), None) };
+        let mut resting = resting.map(|d| d.into_any_element());
+
+        let band = self.folder.is_none() && self.format.is_none() && !self.searching(cx);
+        let band = band.then(|| self.band(&g, window, cx)).flatten();
+        // The rail starts under the toolbar, wherever the band has pushed it.
+        let height = window.viewport_size().height.as_f32();
+        let band_h = if band.is_none() { 0. } else if height < 760. { 280. } else { 328. };
+        let scrolled = self.grid.logical_scroll_top().offset_in_item.as_f32();
+        let rail_top = TOOLBAR + 4. + if stuck { 0. } else { (band_h - scrolled).max(0.) };
+        let mut band = band.map(|b| b.into_any_element());
+        let nothing = self.shown.is_empty().then(|| self.nothing(&g, cx));
+        let mut nothing = nothing.map(|n| n.into_any_element());
+
+        let (cover_w, inset) = (g.cover, g.inset);
+        let this = cx.entity();
+        // The list draws items lazily; single-use elements are handed over once.
+        let cell = std::cell::RefCell::new((band.take(), resting.take(), nothing.take()));
+        let items = list(self.grid.clone(), move |ix, _window, cx| match ix {
+            0 => cell.borrow_mut().0.take().unwrap_or_else(|| div().h(px(0.)).into_any_element()),
+            1 => cell
+                .borrow_mut()
+                .1
+                .take()
+                .unwrap_or_else(|| div().h(px(TOOLBAR)).into_any_element()),
+            _ if ix == rows + 2 => {
+                cell.borrow_mut().2.take().unwrap_or_else(|| div().h(px(24.)).into_any_element())
+            }
+            _ => this.update(cx, |this, cx| this.row(ix - 2, cover_w, inset, cx).into_any_element()),
+        })
+        .size_full();
+
+        let rail = self.shown.len() >= 60 && height - 72. - rail_top >= 330.;
+        let status = self.status();
+        div()
+            .size_full()
+            .flex()
+            .child(self.sidebar(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(items)
+                            .when_some(floating, |d, bar| d.child(bar.absolute().top_0().left_0().right_0()))
+                            .when(rail, |d| d.child(self.rail(&g, rail_top, cx))),
+                    )
+                    .child(status),
+            )
+            .into_any_element()
+    }
+
+    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let row = |id: usize, label: SharedString, n: usize, on: bool, to: Option<String>| {
+            div()
+                .id(("folder", id))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .h(px(32.))
+                .flex_none()
+                .px(px(10.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.sel).text_color(t.sel_ink).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.hover(|s| s.bg(t.hover)))
+                .child(div().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(if on { t.sel_ink } else { t.ink3 })
+                        .child(commas(n)),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.folder = to.clone();
+                    this.refilter(cx);
+                }))
+        };
+        let folders = self.folders.iter().enumerate().map(|(i, (name, n))| {
+            let label = if name.is_empty() { "Not in a folder".into() } else { name.clone().into() };
+            row(i + 1, label, *n, self.folder.as_ref() == Some(name), Some(name.clone()))
+        });
+        let modes = Mode::ALL.iter().enumerate().map(|(i, &(mode, name))| {
+            let on = t.mode == mode;
+            let swatch = [rgb(0xFFFFFF), rgb(0xF6E1D4), rgb(0x141416)][i];
+            div()
+                .id(("mode", i))
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .h(px(32.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.hover).font_weight(FontWeight::SEMIBOLD))
+                .child(div().size(px(13.)).rounded_full().bg(swatch).border_1().border_color(t.ink3))
+                .child(name)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_mode(mode, cx)))
+        });
+        div()
+            .flex_none()
+            .w(px(self.sidebar_width(window)))
+            .h_full()
+            .bg(t.sunk)
+            .p(px(8.))
+            .flex()
+            .flex_col()
+            .child(row(0, "All books".into(), self.books.len(), self.folder.is_none(), None))
+            .child(
+                div().px(px(10.)).pt(px(16.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child("Folders"),
+            )
+            .child(
+                div()
+                    .id("folders")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(folders),
+            )
+            .child(div().flex().flex_none().pt(px(8.)).border_t_1().border_color(t.line).children(modes))
+    }
+
+    /// Continue reading, in the colour of the book you left.
+    fn band(&mut self, g: &Grid, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let mut open: Vec<Book> = self.last_opened().into_iter().cloned().collect();
+        if open.is_empty() {
+            return None;
+        }
+        let book = open.remove(0);
+        let t = self.theme;
+        let tint = Tint::field(book.letter(), t.mode);
+        let progress = self.progress(&book)?.clone();
+        let real = self.cover_for(&book, cx);
+        let outline = alpha(tint.ink, 0.32);
+        let width = window.viewport_size().width.as_f32();
+        let others = if width < 1020. { 0 } else if width < 1180. { 2 } else { 4 };
+
+        let words = match &progress.quote {
+            Some(q) => div()
+                .font_family("Literata")
+                .text_size(px(27.))
+                .line_height(px(36.))
+                .line_clamp(4)
+                .text_ellipsis()
+                .child(q.clone()),
+            None => div()
+                .text_size(px(38.))
+                .line_height(px(42.))
+                .font_weight(FontWeight::BOLD)
+                .line_clamp(3)
+                .text_ellipsis()
+                .child(book.title.clone()),
+        };
+        let place = match book.format {
+            Format::Epub if progress.quote.is_none() => {
+                book.author.clone().unwrap_or_else(|| "Just started".into())
+            }
+            Format::Epub => format!("Where you left off in {}", book.title),
+            Format::Pdf => format!("Page {} of {}", progress.item + 1, commas(progress.total)),
+        };
+        let small: Vec<_> = open
+            .into_iter()
+            .take(others)
+            .enumerate()
+            .map(|(i, b)| {
+                let real = self.cover_for(&b, cx);
+                let pct = self.progress(&b).map_or(0, |p| p.percent());
+                div()
+                    .id(("recent", i))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .cursor_pointer()
+                    .child(cover(&b, 92., real).shadow(t.cover_shadow()))
+                    .child(div().text_size(px(13.)).child(format!("{pct}%")))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(b.clone(), cx)))
+            })
+            .collect();
+        let (first, second) = (book.clone(), book.clone());
+        Some(
+            div()
+                .w_full()
+                .h(px(if window.viewport_size().height.as_f32() < 760. { 280. } else { 328. }))
+                .px(px(g.inset))
+                .flex()
+                .items_center()
+                .gap(px(36.))
+                .bg(tint.ground)
+                .text_color(tint.ink)
+                .child(
+                    div()
+                        .id("resume-cover")
+                        .cursor_pointer()
+                        .child(
+                            cover(&book, 160., real)
+                                .border_1()
+                                .border_color(outline)
+                                .shadow(t.cover_shadow()),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(first.clone(), cx))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .max_w(px(620.))
+                                .flex()
+                                .flex_col()
+                                .child(words)
+                                .child(div().mt(px(10.)).truncate().child(place))
+                                .child(
+                                    div()
+                                        .mt(px(18.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(16.))
+                                        .child(
+                                            div()
+                                                .id("resume")
+                                                .px(px(16.))
+                                                .h(px(36.))
+                                                .flex()
+                                                .items_center()
+                                                .rounded(px(6.))
+                                                .bg(tint.ink)
+                                                .text_color(tint.ground)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .cursor_pointer()
+                                                .hover(|s| s.opacity(0.88))
+                                                .child("Continue")
+                                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                                    this.open(second.clone(), cx)
+                                                })),
+                                        )
+                                        .child(format!("{}%", progress.percent())),
+                                ),
+                        ),
+                )
+                .child(div().flex().flex_none().items_end().gap(px(16.)).children(small)),
+        )
+    }
+
+    fn toolbar(&self, g: &Grid, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let title: SharedString = match &self.folder {
+            None => "All books".into(),
+            Some(f) if f.is_empty() => "Not in a folder".into(),
+            Some(f) => f.clone().into(),
+        };
+        let focused = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
+        let searching = self.searching(cx);
+        let formats = [("All", None), ("PDF", Some(Format::Pdf)), ("EPUB", Some(Format::Epub))];
+        div()
+            .w_full()
+            .h(px(TOOLBAR))
+            .px(px(g.inset))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .bg(t.bg)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(24.))
+                    .line_height(px(30.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            )
+            .child(div().flex_1().whitespace_nowrap().text_color(t.ink3).child(count(self.shown.len())))
+            .child(
+                div()
+                    .id("search")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .w(px(240.))
+                    .h(px(36.))
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .bg(t.sunk)
+                    .border_2()
+                    .border_color(if focused { t.ink } else { t.sunk })
+                    .child(
+                        div()
+                            .font_family("Segoe Fluent Icons")
+                            .text_color(t.ink3)
+                            .child("\u{E721}"),
+                    )
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(self.search.clone()))
+                    .when(!searching && !focused, |d| {
+                        d.child(
+                            div()
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .bg(t.hover)
+                                .text_size(px(12.))
+                                .text_color(t.ink2)
+                                .child("Ctrl K"),
+                        )
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        let handle = gpui::Focusable::focus_handle(this.search.read(cx), cx);
+                        window.focus(&handle, cx);
+                    })),
+            )
+            .child(
+                div().flex().flex_none().p(px(3.)).rounded(px(6.)).bg(t.sunk).children(
+                    formats.into_iter().enumerate().map(|(i, (label, format))| {
+                        let on = self.format == format;
+                        div()
+                            .id(("format", i))
+                            .px(px(10.))
+                            .h(px(30.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .text_color(if on { t.ink } else { t.ink2 })
+                            .when(on, |d| d.bg(t.hover).font_weight(FontWeight::SEMIBOLD))
+                            .child(label)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.format = format;
+                                this.refilter(cx);
+                            }))
+                    }),
+                ),
+            )
+            .child(
+                icon_button("refresh", "\u{E72C}", t.ink2, t.hover)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
+            )
+    }
+
+    fn row(&mut self, row: usize, w: f32, inset: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let cols = self.grid_shape.0.max(1);
+        let from = row * cols;
+        let to = (from + cols).min(self.shown.len());
+        let cells: Vec<_> = (from..to)
+            .map(|slot| {
+                let book = self.books[self.shown[slot]].clone();
+                let real = self.cover_for(&book, cx);
+                let progress = self.progress(&book).map(|p| p.percent());
+                let format = if book.format == Format::Pdf { "PDF" } else { "EPUB" };
+                let on = self.cursor == Some(slot);
+                let caption = match (progress, &book.author) {
+                    (Some(p), _) => format!("{p}% read"),
+                    (None, Some(a)) => a.clone(),
+                    (None, None) => format!("{format}, {}", size_label(book.size)),
+                };
+                let lift = t.cover_shadow();
+                div()
+                    .id(("book", slot))
+                    .w(px(w))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .h(px(w * 1.5 + 30.))
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .relative()
+                            .rounded(px(2.))
+                            .shadow(lift)
+                            .child(cover(&book, w, real))
+                            .when(on, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-6.))
+                                        .left(px(-6.))
+                                        .right(px(-6.))
+                                        .bottom(px(-6.))
+                                        .rounded(px(5.))
+                                        .border_3()
+                                        .border_color(t.ink),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(t.ink3)
+                            .child(caption),
+                    )
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        if *over {
+                            this.hovered = Some(slot);
+                        } else if this.hovered == Some(slot) {
+                            this.hovered = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.cursor = Some(slot);
+                        this.open(book.clone(), cx)
+                    }))
+            })
+            .collect();
+        div().h(px(w * 1.5 + 48.)).px(px(inset)).flex().gap(px(GAP)).children(cells)
+    }
+
+    fn nothing(&self, g: &Grid, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = self.theme;
+        let query = self.search.read(cx).text().to_string();
+        let (head, body) = if query.is_empty() {
+            ("Nothing here yet", "PDFs and EPUBs you put in this folder turn up here by themselves.".to_string())
+        } else {
+            (
+                "No match",
+                format!("Nothing matches \u{201c}{query}\u{201d}. Search looks at titles, authors and filenames. A shorter word often finds a badly named file."),
+            )
+        };
+        let everywhere = !query.is_empty() && (self.folder.is_some() || self.format.is_some());
+        div()
+            .px(px(g.inset))
+            .py(px(56.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(12.))
+            .child(crate::app::heading(head))
+            .child(div().max_w(px(460.)).text_size(px(16.)).line_height(px(25.)).text_color(t.ink2).child(body))
+            .when(everywhere, |d| {
+                d.child(
+                    div()
+                        .id("everywhere")
+                        .px_4()
+                        .h(px(36.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(t.sel)
+                        .text_color(t.sel_ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .child(format!("Look in all {}", count(self.books.len())))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.folder = None;
+                            this.format = None;
+                            this.refilter(cx);
+                        })),
+                )
+            })
+    }
+
+    /// A to Z down the right edge. It's a colour map of the shelf.
+    fn rail(&self, g: &Grid, from_top: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let mut first = [None; 27];
+        for (slot, &i) in self.shown.iter().enumerate() {
+            first[self.books[i].letter()].get_or_insert(slot);
+        }
+        let top = self.grid.logical_scroll_top().item_ix.saturating_sub(1);
+        let here = self
+            .shown
+            .get((top * g.cols).min(self.shown.len().saturating_sub(1)))
+            .map(|&i| self.books[i].letter());
+        let (cols, row_h) = (g.cols, g.row());
+        div()
+            .absolute()
+            .right_0()
+            .top(px(from_top))
+            .bottom(px(12.))
+            .w(px(RAIL))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children((0..27).map(|l| {
+                let on = here == Some(l);
+                let label = if l == 26 { "#".to_string() } else { ((b'A' + l as u8) as char).to_string() };
+                let color: Rgba = if l == 26 && t.mode == Mode::Night { t.ink3 } else { bar(l, Mode::Day) };
+                div()
+                    .id(("letter", l))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .line_height(px(12.))
+                    .text_color(if on { t.ink } else { t.ink3 })
+                    .when(on, |d| d.font_weight(FontWeight::BOLD))
+                    .when(first[l].is_none(), |d| d.opacity(0.35))
+                    .child(label)
+                    .child(div().h_full().w(px(if on { 10. } else { 6. })).bg(color))
+                    .when_some(first[l], |d, slot| {
+                        d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.scroll_to_row(slot / cols, row_h);
+                            cx.notify();
+                        }))
+                    })
+            }))
+    }
+
+    /// Bring a row to just under the toolbar.
+    fn scroll_to_row(&mut self, row: usize, row_h: f32) {
+        self.grid.scroll_to(if row == 0 {
+            ListOffset { item_ix: 1, offset_in_item: px(0.) }
+        } else {
+            ListOffset { item_ix: row + 1, offset_in_item: px(row_h - TOOLBAR) }
+        });
+    }
+
+    fn status(&self) -> impl IntoElement {
+        let t = self.theme;
+        let looking = self.hovered.or(self.cursor).and_then(|s| self.shown.get(s)).map(|&i| &self.books[i]);
+        let left = match (looking, &self.notice) {
+            (Some(b), _) => {
+                let file = b.path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{}  \u{b7}  {file}", b.title).into()
+            }
+            (None, Some(notice)) => notice.clone(),
+            (None, None) => SharedString::from(count(self.books.len())),
+        };
+        div()
+            .flex_none()
+            .h(px(32.))
+            .px(px(40.))
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(t.line)
+            .text_size(px(13.))
+            .text_color(t.ink2)
+            .child(div().min_w_0().truncate().child(left))
+    }
+
+    pub fn library_key(
+        &mut self,
+        key: &str,
+        ctrl: bool,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let g = self.grid(window);
+        let last = self.shown.len().saturating_sub(1);
+        let step = |c: Option<usize>, d: isize| match c {
+            None => 0,
+            Some(c) => c.saturating_add_signed(d).min(last),
+        };
+        match key {
+            "k" if ctrl => {
+                let handle = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+                window.focus(&handle, cx);
+                return true;
+            }
+            "/" if !typing => {
+                let handle = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+                window.focus(&handle, cx);
+                return true;
+            }
+            "escape" => {
+                if self.searching(cx) {
+                    self.search.update(cx, |s, cx| s.clear(cx));
+                } else if !typing && self.folder.is_some() {
+                    self.folder = None;
+                    self.refilter(cx);
+                }
+                window.focus(&self.focus, cx);
+                return true;
+            }
+            "enter" => {
+                let slot = self.cursor.or(typing.then_some(0));
+                if let Some(&i) = slot.and_then(|s| self.shown.get(s)) {
+                    window.focus(&self.focus, cx);
+                    self.open(self.books[i].clone(), cx);
+                }
+                return true;
+            }
+            _ => {}
+        }
+        if self.shown.is_empty() {
+            return false;
+        }
+        let to = match key {
+            "down" if typing => 0,
+            "down" => step(self.cursor, g.cols as isize),
+            "up" if !typing => step(self.cursor, -(g.cols as isize)),
+            "left" if !typing => step(self.cursor, -1),
+            "right" if !typing => step(self.cursor, 1),
+            _ => return false,
+        };
+        if typing {
+            window.focus(&self.focus, cx);
+        }
+        self.cursor = Some(to);
+        self.scroll_to_row(to / g.cols, g.row());
+        true
+    }
+}

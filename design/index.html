@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>folio prototype</title>
+<meta name="claude:search" content="Clickable prototype of folio, a Windows desktop reader for a large personal library of PDF and EPUB files. Browse a cover grid of 1,583 books coloured by the first letter of the title, search and sort, then open an EPUB or PDF reader with themes, type settings, contents and thumbnails. White, pink newsprint and night themes. Also called an ebook app mockup, book library UI, e-reader design.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Schibsted+Grotesk:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" data-t="day">
+  <header id="bar"><button id="menu" class="ib" aria-label="Show folders"></button><strong>folio</strong><span id="where"></span><i class="sp"></i>
+    <button id="proto" aria-haspopup="true" aria-expanded="false">Prototype states</button>
+    <span class="win" aria-hidden="true"><svg viewBox="0 0 46 40"><path d="M18 20.5h10"/></svg><svg viewBox="0 0 46 40"><path d="M18.5 15.5h9v9h-9z"/></svg><svg viewBox="0 0 46 40"><path d="M18 15l10 10M28 15L18 25"/></svg></span></header>
+  <div id="view"></div>
+  <div id="pop"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="data.js"></script>
+<script src="covers.js"></script>
+<script src="book.js"></script>
+<script src="pdf-sample.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

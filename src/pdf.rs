@@ -2,6 +2,7 @@
 use anyhow::{Context as _, Result, anyhow};
 use pdfium_render::prelude::*;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::mpsc::{Sender, channel},
 };
@@ -13,13 +14,21 @@ pub struct Bitmap {
     pub bgra: Vec<u8>,
 }
 
+pub struct Opened {
+    /// Page sizes in points.
+    pub sizes: Vec<(f32, f32)>,
+    /// Chapters as (title, depth, page).
+    pub outline: Vec<(String, usize, usize)>,
+}
+
 type Reply<T> = async_channel::Sender<Result<T>>;
 
 enum Job {
-    Open { bytes: Vec<u8>, reply: Reply<Vec<(f32, f32)>> },
-    Page { index: usize, width: u32, reply: Reply<Bitmap> },
+    Open { doc: u64, bytes: Vec<u8>, reply: Reply<Opened> },
+    Page { doc: u64, index: usize, width: u32, reply: Reply<Bitmap> },
+    Text { doc: u64, index: usize, reply: Reply<String> },
     Cover { bytes: Vec<u8>, width: u32, reply: Reply<Bitmap> },
-    Close,
+    Close { doc: u64 },
 }
 
 #[derive(Clone)]
@@ -32,12 +41,11 @@ impl PdfEngine {
             .name("pdfium".into())
             .spawn(move || {
                 let pdfium: Result<&'static Pdfium> = bind().map(|p| &*Box::leak(Box::new(p)));
-                let mut open: Option<PdfDocument<'static>> = None;
+                let mut open: HashMap<u64, PdfDocument<'static>> = HashMap::new();
                 let ready = || pdfium.as_ref().map_err(|e| anyhow!("{e:#}")).copied();
                 while let Ok(job) = rx.recv() {
                     match job {
-                        Job::Open { bytes, reply } => {
-                            open = None;
+                        Job::Open { doc: id, bytes, reply } => {
                             let result = ready().and_then(|p| {
                                 let doc = p.load_pdf_from_byte_vec(bytes, None)?;
                                 let sizes = doc
@@ -45,18 +53,23 @@ impl PdfEngine {
                                     .iter()
                                     .map(|p| (p.width().value, p.height().value))
                                     .collect();
-                                open = Some(doc);
-                                Ok(sizes)
+                                let outline = outline(&doc);
+                                open.insert(id, doc);
+                                Ok(Opened { sizes, outline })
                             });
                             let _ = reply.send_blocking(result);
                         }
                         // A closed reply means the page scrolled away; don't draw it.
                         Job::Page { reply, .. } | Job::Cover { reply, .. } if reply.is_closed() => {}
-                        Job::Page { index, width, reply } => {
+                        Job::Page { doc, index, width, reply } => {
                             let result = open
-                                .as_ref()
-                                .context("no document open")
+                                .get(&doc)
+                                .context("the book was closed")
                                 .and_then(|d| draw(d, index, width));
+                            let _ = reply.send_blocking(result);
+                        }
+                        Job::Text { doc, index, reply } => {
+                            let result = open.get(&doc).context("the book was closed").and_then(|d| text(d, index));
                             let _ = reply.send_blocking(result);
                         }
                         Job::Cover { bytes, width, reply } => {
@@ -65,7 +78,7 @@ impl PdfEngine {
                             });
                             let _ = reply.send_blocking(result);
                         }
-                        Job::Close => open = None,
+                        Job::Close { doc } => drop(open.remove(&doc)),
                     }
                 }
             })
@@ -79,19 +92,59 @@ impl PdfEngine {
         rx.recv().await.context("pdf engine stopped")?
     }
 
-    /// Returns every page's size in points.
-    pub async fn open(&self, bytes: Vec<u8>) -> Result<Vec<(f32, f32)>> {
-        self.ask(|reply| Job::Open { bytes, reply }).await
+    pub async fn open(&self, doc: u64, bytes: Vec<u8>) -> Result<Opened> {
+        self.ask(|reply| Job::Open { doc, bytes, reply }).await
     }
-    pub async fn page(&self, index: usize, width: u32) -> Result<Bitmap> {
-        self.ask(|reply| Job::Page { index, width, reply }).await
+    pub async fn page(&self, doc: u64, index: usize, width: u32) -> Result<Bitmap> {
+        self.ask(|reply| Job::Page { doc, index, width, reply }).await
+    }
+    pub async fn text(&self, doc: u64, index: usize) -> Result<String> {
+        self.ask(|reply| Job::Text { doc, index, reply }).await
     }
     pub async fn cover(&self, bytes: Vec<u8>, width: u32) -> Result<Bitmap> {
         self.ask(|reply| Job::Cover { bytes, width, reply }).await
     }
-    pub fn close(&self) {
-        let _ = self.0.send(Job::Close);
+    pub fn close(&self, doc: u64) {
+        let _ = self.0.send(Job::Close { doc });
     }
+}
+
+/// Bookmarks, flattened in reading order. Capped, because broken files can link in circles.
+fn outline(doc: &PdfDocument) -> Vec<(String, usize, usize)> {
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let mut stack: Vec<_> = doc.bookmarks().root().map(|b| (b, 0)).into_iter().collect();
+    let mut seen = 0;
+    while let Some((mark, depth)) = stack.pop() {
+        seen += 1;
+        if seen > 3000 {
+            break;
+        }
+        let title = mark.title().unwrap_or_default();
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(Ok(page)) = mark.destination().map(|d| d.page_index())
+            && !title.is_empty()
+            // Scan sites like to sign their work.
+            && !title.starts_with("http")
+        {
+            out.push((title, depth, page.max(0) as usize));
+        }
+        stack.extend(mark.next_sibling().map(|b| (b, depth)));
+        if depth < 8 {
+            stack.extend(mark.first_child().map(|b| (b, depth + 1)));
+        }
+    }
+    // Some files hang everything off one bookmark holding the book's name.
+    if out.iter().filter(|o| o.1 == 0).count() == 1 && out.len() > 1 {
+        out.iter_mut().for_each(|o| o.1 = o.1.saturating_sub(1));
+    }
+    out
+}
+
+fn text(doc: &PdfDocument, index: usize) -> Result<String> {
+    let page = doc.pages().get(index as _)?;
+    let words = page.text()?.all().replace("\r\n", "\n");
+    // PDFium marks a word split over two lines with one of these.
+    Ok(words.replace("\u{2}\n", "").replace(['\u{2}', '\u{fffe}', '\0'], ""))
 }
 
 fn draw(doc: &PdfDocument, index: usize, width: u32) -> Result<Bitmap> {

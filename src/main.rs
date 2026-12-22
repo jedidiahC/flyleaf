@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod control;
 mod cover;
+mod data_dir;
 mod epub;
+mod gallery;
 mod input;
 mod library;
 mod palette;
@@ -10,13 +13,16 @@ mod pixels;
 mod read_epub;
 mod read_pdf;
 mod shelf;
+mod tabs;
 mod theme;
+mod timeline;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use std::{borrow::Cow, path::PathBuf};
 
-/// `folio [library folder] [--open <title or path>]`
+/// `flyleaf [library folder] [--open <title or path>]`
 fn main() {
+    data_dir::move_in();
     let mut root = None;
     let mut open = None;
     let mut args = std::env::args().skip(1);
@@ -59,13 +65,13 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("folio".into()),
+                    title: Some("flyleaf".into()),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| app::Folio::new(root, open, window, cx)),
+            move |window, cx| cx.new(|cx| app::Flyleaf::new(root, open, window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

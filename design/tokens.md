@@ -1,4 +1,4 @@
-# folio design tokens
+# flyleaf design tokens
 
 The visual spec for the GPUI build. `index.html` in this folder is the live reference; `styles.css` and `covers.js` are the source of every number here. All sizes are logical px at 100% scaling.
 

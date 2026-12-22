@@ -1,13 +1,17 @@
 //! State, loading and the window frame. Screens live in shelf.rs, read_pdf.rs and read_epub.rs.
 use crate::{
+    control,
     epub::{self, EpubBook},
+    gallery::Galleries,
     input::TextInput,
     library::{self, Book, Format, Progress, State},
-    pdf::PdfEngine,
+    pdf::{Opened, PdfEngine},
     pixels,
     read_epub::EpubReader,
     read_pdf::PdfReader,
-    theme::{Mode, Theme, Tint, bar},
+    theme::{Mode, Theme, Tint},
+    tabs::Tab,
+    timeline::Nav,
 };
 use anyhow::{Result, anyhow};
 use gpui::{
@@ -49,13 +53,15 @@ pub struct Fetch {
 
 pub enum Screen {
     Library,
+    /// A tab from last time, not loaded until you look at it.
+    Asleep,
     Fetching(Fetch),
     Failed(SharedString),
     Pdf(PdfReader),
     Epub(EpubReader),
 }
 
-pub struct Folio {
+pub struct Flyleaf {
     pub books: Vec<Book>,
     pub shown: Vec<usize>,
     pub folders: Vec<(String, usize)>,
@@ -78,13 +84,23 @@ pub struct Folio {
     pub cursor: Option<usize>,
     pub grid: ListState,
     pub grid_shape: (usize, usize),
+    pub nav: Nav,
+    pub tabs: Vec<Tab>,
+    /// The tab on show. Its screen, book and nav live in the fields above, not in the tab.
+    pub active: Option<usize>,
+    pub next_tab: u64,
+    /// Last session's tabs still have to be put back.
+    pub restoring: bool,
+    pub galleries: Galleries,
+    /// First `g` of `gg` on the shelf.
+    pub shelf_g: bool,
     pub engine: PdfEngine,
     pub focus: FocusHandle,
     open_on_start: Option<String>,
     _subs: Vec<Subscription>,
 }
 
-impl Folio {
+impl Flyleaf {
     pub fn new(
         root: Option<PathBuf>,
         open: Option<String>,
@@ -111,6 +127,7 @@ impl Folio {
         let me = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             me.update(cx, |this, _| this.remember_place()).ok();
+            control::close();
             true
         });
         let focus = cx.focus_handle();
@@ -136,6 +153,13 @@ impl Folio {
             cursor: None,
             grid: ListState::new(0, ListAlignment::Top, px(600.)),
             grid_shape: (0, 0),
+            nav: Nav::default(),
+            tabs: Vec::new(),
+            active: None,
+            next_tab: 1,
+            restoring: true,
+            galleries: Galleries::load(),
+            shelf_g: false,
             engine: PdfEngine::start(),
             focus,
             open_on_start: open,
@@ -148,6 +172,11 @@ impl Folio {
             this.set_books(books, cx);
         }
         this.rescan(cx);
+        match control::listen() {
+            Ok(calls) => cx.spawn_in(window, async move |this, cx| control::run(this, calls, cx).await).detach(),
+            // Reading works without it.
+            Err(e) => eprintln!("agents can't connect: {e:#}"),
+        }
         this
     }
 
@@ -211,6 +240,11 @@ impl Folio {
         self.folders = folders;
         self.books = books;
         self.refilter(cx);
+        self.resolve_gallery();
+        if self.restoring && !self.books.is_empty() {
+            self.restoring = false;
+            self.restore_tabs(self.open_on_start.is_none(), cx);
+        }
         if let Some(want) = self.open_on_start.take() {
             let low = want.to_lowercase();
             let found = self
@@ -236,12 +270,7 @@ impl Folio {
                 {
                     return false;
                 }
-                if words.is_empty() {
-                    return true;
-                }
-                let name = b.path.file_name().unwrap_or_default().to_string_lossy();
-                let hay = format!("{} {} {name}", b.title, b.author.as_deref().unwrap_or("")).to_lowercase();
-                words.iter().all(|w| hay.contains(w))
+                b.matches(&words)
             })
             .collect();
         self.cursor = None;
@@ -336,7 +365,38 @@ impl Folio {
     // ---- opening and closing ----
 
     pub fn open(&mut self, book: Book, cx: &mut Context<Self>) {
-        self.leave(cx);
+        self.open_at(book, None, cx);
+    }
+
+    /// Open at a page or block, or where you left off.
+    pub fn open_at(&mut self, book: Book, start: Option<usize>, cx: &mut Context<Self>) {
+        let key = book.key();
+        if let Some(i) = self.tabs.iter().position(|t| t.book.key() == key) {
+            if matches!(self.tabs[i].screen, Screen::Asleep) {
+                self.tabs[i].start = start;
+                self.show_tab(i, cx);
+            } else {
+                self.show_tab(i, cx);
+                if let Some(at) = start.filter(|_| matches!(self.screen, Screen::Pdf(_) | Screen::Epub(_))) {
+                    self.jump(at);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let id = self.next_tab;
+        self.next_tab += 1;
+        // Next to the tab you came from, like a browser.
+        let at = self.active.map_or(self.tabs.len(), |i| i + 1);
+        self.park(cx);
+        self.tabs.insert(at, Tab { id, book, screen: Screen::Asleep, nav: Nav::default(), start });
+        self.show_tab(at, cx);
+    }
+
+    /// Read the active tab's file in.
+    pub fn load(&mut self, start: Option<usize>, cx: &mut Context<Self>) {
+        let (Some(i), Some(book)) = (self.active, self.book.clone()) else { return };
+        let tab = self.tabs[i].id;
         let fetch = Fetch {
             done: Arc::default(),
             cancel: Arc::default(),
@@ -345,7 +405,6 @@ impl Folio {
         let (done, cancel) = (fetch.done.clone(), fetch.cancel.clone());
         let ticket = fetch.cancel.clone();
         self.screen = Screen::Fetching(fetch);
-        self.book = Some(book.clone());
         cx.notify();
 
         // Keep the byte count moving while the file comes down.
@@ -354,7 +413,7 @@ impl Folio {
             loop {
                 cx.background_executor().timer(Duration::from_millis(80)).await;
                 let live = this.update(cx, |this, cx| {
-                    let live = matches!(&this.screen, Screen::Fetching(f) if Arc::ptr_eq(&f.cancel, &watching));
+                    let live = matches!(this.screen_of(tab), Some(Screen::Fetching(f)) if Arc::ptr_eq(&f.cancel, &watching));
                     if live {
                         cx.notify();
                     }
@@ -370,32 +429,35 @@ impl Folio {
         let engine = self.engine.clone();
         let format = book.format;
         let path = book.path.clone();
+        let key = book.key();
         let job = cx.background_executor().spawn(async move {
             let bytes = read_file(&path, &done, &cancel)?;
             if bytes.is_empty() {
                 return Err(anyhow!("The file is empty, so the upload to Drive probably never finished."));
             }
             Ok(match format {
-                Format::Pdf => Loaded::Pdf(engine.open(bytes).await?),
+                Format::Pdf => Loaded::Pdf(engine.open(tab, bytes).await?),
                 Format::Epub => Loaded::Epub(EpubBook::read(bytes)?),
             })
         });
         cx.spawn(async move |this, cx| {
             let loaded = job.await;
             this.update(cx, |this, cx| {
-                // Cancelled, or another book was opened meanwhile.
-                if !matches!(&this.screen, Screen::Fetching(f) if Arc::ptr_eq(&f.cancel, &ticket)) {
+                // Cancelled, or its tab was closed meanwhile.
+                if !matches!(this.screen_of(tab), Some(Screen::Fetching(f)) if Arc::ptr_eq(&f.cancel, &ticket)) {
+                    this.engine.close(tab);
                     return;
                 }
-                let progress = this.state.progress.entry(book.key()).or_default();
+                let mut progress = this.state.progress.get(&key).cloned().unwrap_or_default();
                 progress.opened_at =
                     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let at = progress.item;
+                let left_off = progress.item;
+                let at = start.unwrap_or(left_off);
                 let mut learned = None;
-                this.screen = match loaded {
-                    Ok(Loaded::Pdf(sizes)) if !sizes.is_empty() => {
-                        progress.total = sizes.len();
-                        Screen::Pdf(PdfReader::new(sizes, at))
+                let screen = match loaded {
+                    Ok(Loaded::Pdf(pdf)) if !pdf.sizes.is_empty() => {
+                        progress.total = pdf.sizes.len();
+                        Screen::Pdf(PdfReader::new(pdf, at, progress.view))
                     }
                     Ok(Loaded::Epub(e)) if !e.blocks.is_empty() => {
                         progress.total = e.blocks.len();
@@ -405,13 +467,13 @@ impl Folio {
                     Ok(_) => Screen::Failed("There's nothing inside it to show.".into()),
                     Err(e) => Screen::Failed(format!("{e:#}").into()),
                 };
-                if let (Some(names), Some(b)) = (&learned, &mut this.book) {
-                    b.title = names.0.clone();
+                // A book that wouldn't open today keeps the place it had.
+                if !matches!(screen, Screen::Failed(_)) {
+                    this.state.progress.insert(key.clone(), progress);
                 }
-                this.learn(&book.key(), learned);
-                if matches!(this.screen, Screen::Failed(_)) {
-                    this.state.progress.remove(&book.key());
-                }
+                let jumped = at != left_off && left_off > 0;
+                this.arrive(tab, screen, jumped.then_some(left_off), learned.as_ref().map(|n| n.0.clone()));
+                this.learn(&key, learned);
                 this.save_state();
                 cx.notify();
             })
@@ -427,35 +489,22 @@ impl Folio {
             Screen::Epub(r) => (r.current(), r.quote()),
             _ => return,
         };
+        let view = if let Screen::Pdf(r) = &self.screen { Some(r.view) } else { None };
         if let Some(p) = self.state.progress.get_mut(&book.key()) {
             p.item = item;
             p.quote = quote;
+            p.view = view.unwrap_or_default();
         }
         self.save_state();
     }
 
-    /// Put the current book down: save the place, free its memory.
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        self.remember_place();
-        match std::mem::replace(&mut self.screen, Screen::Library) {
-            Screen::Pdf(r) => {
-                r.release(cx);
-                self.engine.close();
+    pub fn save_state(&mut self) {
+        if !self.restoring {
+            self.state.tabs = self.tabs.iter().map(|t| t.book.key()).collect();
+            if let Some(b) = &self.book {
+                self.state.last_tab = Some(b.key());
             }
-            Screen::Epub(r) => r.release(cx),
-            Screen::Fetching(f) => f.cancel.store(true, Relaxed),
-            _ => {}
         }
-        self.book = None;
-    }
-
-    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave(cx);
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    fn save_state(&self) {
         if let Err(e) = library::save("state.json", &self.state) {
             eprintln!("saving state: {e:#}");
         }
@@ -468,8 +517,18 @@ impl Folio {
         cx.notify();
     }
 
+    pub fn font_size(&self) -> f32 {
+        let own = self.book.as_ref().and_then(|b| self.progress(b)?.font_size);
+        own.unwrap_or(self.state.font_size)
+    }
+
     pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
-        self.state.font_size = size.clamp(14., 32.);
+        let size = size.clamp(14., 32.);
+        // This book keeps it, and books you haven't adjusted follow the latest choice.
+        self.state.font_size = size;
+        if let Some(p) = self.book.as_ref().and_then(|b| self.state.progress.get_mut(&b.key())) {
+            p.font_size = Some(size);
+        }
         self.save_state();
         if let Screen::Epub(r) = &self.screen {
             r.list.remeasure();
@@ -510,18 +569,19 @@ impl Folio {
         if m.alt || m.platform {
             return;
         }
+        if self.tab_key(e, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let handled = match &self.screen {
-            Screen::Library => self.library_key(&k.key, m.control, typing, window, cx),
-            _ if k.key == "escape" => {
-                self.back(window, cx);
+            Screen::Library => self.library_key(&k.key, m.control, m.shift, typing, window, cx),
+            Screen::Pdf(_) => self.reader_key(e, window, cx) || self.pdf_key(&k.key, m.shift, window, cx),
+            Screen::Epub(_) => self.reader_key(e, window, cx) || self.epub_key(&k.key, m.shift, window, cx),
+            _ if matches!(k.key.as_str(), "escape" | "q") => {
+                self.close_active(window, cx);
                 true
             }
-            _ if k.key == "d" && !m.control => {
-                self.set_mode(self.theme.mode.next(), cx);
-                true
-            }
-            Screen::Pdf(_) => self.pdf_key(&k.key, m.shift, window, cx),
-            Screen::Epub(_) => self.epub_key(&k.key, m.shift, window, cx),
             _ => false,
         };
         if handled {
@@ -535,7 +595,7 @@ impl Folio {
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (bg, ink) = match &self.screen {
-            Screen::Library => (t.sunk, t.ink),
+            Screen::Library | Screen::Asleep => (t.sunk, t.ink),
             Screen::Pdf(_) => (t.desk2, t.desk_ink),
             Screen::Epub(_) => (t.bg, t.ink2),
             Screen::Fetching(_) | Screen::Failed(_) => {
@@ -559,11 +619,28 @@ impl Folio {
                 .hover(move |s| s.bg(hover))
                 .child(icon)
         };
-        let label = match (&self.screen, &self.book) {
-            (Screen::Library, _) | (_, None) => "folio".to_string(),
-            (_, Some(b)) => b.title.clone(),
+        let shelf = matches!(self.screen, Screen::Library);
+        let home = div()
+            .id("home")
+            .flex_none()
+            .h(px(32.))
+            .ml(px(6.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .occlude();
+        let home = if shelf {
+            home.text_size(px(15.)).font_weight(FontWeight::BOLD).child("flyleaf")
+        } else {
+            home.font_family("Segoe Fluent Icons")
+                .text_size(px(16.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child("\u{E8F1}")
+                .on_click(cx.listener(|this, _, window, cx| this.to_library(window, cx)))
         };
-        let in_library = matches!(self.screen, Screen::Library);
+        let tabs = self.tab_strip(ink, cx);
         div()
             .flex()
             .flex_none()
@@ -572,30 +649,9 @@ impl Folio {
             .w_full()
             .bg(bg)
             .text_color(ink)
-            .when(!in_library, |d| {
-                d.child(
-                    icon_button("back", "\u{E72B}", ink, hover)
-                        .ml_1()
-                        .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(px(if in_library { 16. } else { 8. }))
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(if in_library { 15. } else { 13. }))
-                            .font_weight(if in_library { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                            .child(label),
-                    ),
-            )
+            .child(home)
+            .child(tabs)
+            .child(div().flex_1().min_w(px(48.)).h_full().window_control_area(WindowControlArea::Drag))
             .child(button("min", "\u{E921}", WindowControlArea::Min, hover))
             .child(button(
                 "max",
@@ -665,7 +721,7 @@ impl Folio {
                     } else {
                         "After this it opens straight away."
                     }))
-                    .child(button("cancel", "Cancel").on_click(cx.listener(|this, _, w, cx| this.back(w, cx))))
+                    .child(button("cancel", "Cancel").on_click(cx.listener(|this, _, w, cx| this.close_active(w, cx))))
             }
             Screen::Failed(why) => div()
                 .flex()
@@ -673,7 +729,7 @@ impl Folio {
                 .items_start()
                 .child(heading("This one won't open"))
                 .child(div().mt_3().max_w(px(420.)).child(why.clone()))
-                .child(button("leave", "Back to the shelf").on_click(cx.listener(|this, _, w, cx| this.back(w, cx)))),
+                .child(button("leave", "Close").on_click(cx.listener(|this, _, w, cx| this.close_active(w, cx)))),
             _ => div(),
         };
         div()
@@ -696,25 +752,26 @@ impl Folio {
             .into_any_element()
     }
 
-    pub fn bar(&self) -> Rgba {
-        bar(self.letter(), self.theme.mode)
-    }
 }
 
-impl Render for Folio {
+impl Render for Flyleaf {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let bar = self.title_bar(window, cx);
+        let reading = matches!(self.screen, Screen::Pdf(_) | Screen::Epub(_));
+        let panels = if reading { self.panels(window, cx) } else { Vec::new() };
         let body = match self.screen {
-            Screen::Library => self.shelf(window, cx),
+            Screen::Library | Screen::Asleep => self.shelf(window, cx),
             Screen::Fetching(_) | Screen::Failed(_) => self.waiting(cx),
             Screen::Pdf(_) => self.pdf_view(window, cx),
             Screen::Epub(_) => self.epub_view(window, cx),
         };
         div()
-            .id("folio")
+            .id("flyleaf")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_move(cx.listener(Self::scrub_move))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(Self::scrub_end))
             .size_full()
             .flex()
             .flex_col()
@@ -724,7 +781,7 @@ impl Render for Folio {
             .text_size(px(14.))
             .line_height(px(20.))
             .child(bar)
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(div().relative().flex_1().min_h_0().w_full().child(body).children(panels))
     }
 }
 
@@ -753,7 +810,7 @@ pub fn icon_button(id: &'static str, icon: &'static str, ink: Rgba, hover: Rgba)
 trait DeferPump {
     fn defer_in_view(&mut self);
 }
-impl DeferPump for Context<'_, Folio> {
+impl DeferPump for Context<'_, Flyleaf> {
     fn defer_in_view(&mut self) {
         let this = self.weak_entity();
         self.defer(move |cx| {
@@ -763,7 +820,7 @@ impl DeferPump for Context<'_, Folio> {
 }
 
 enum Loaded {
-    Pdf(Vec<(f32, f32)>),
+    Pdf(Opened),
     Epub(EpubBook),
 }
 

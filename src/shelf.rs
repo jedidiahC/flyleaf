@@ -1,6 +1,6 @@
 //! The library screen.
 use crate::{
-    app::{Folio, icon_button},
+    app::{Flyleaf, icon_button},
     cover::cover,
     library::{Book, Format},
     theme::{Mode, Tint, alpha, bar},
@@ -53,7 +53,7 @@ fn count(n: usize) -> String {
     format!("{} {}", commas(n), if n == 1 { "book" } else { "books" })
 }
 
-impl Folio {
+impl Flyleaf {
     fn grid(&self, window: &Window) -> Grid {
         let w = window.viewport_size().width.as_f32();
         let inset = if w < 1180. { 28. } else { 40. };
@@ -104,6 +104,14 @@ impl Folio {
         }
 
         let g = self.grid(window);
+        if let Some(page) = self.gallery_view(g.inset, g.cols, g.cover, window, cx) {
+            return div()
+                .size_full()
+                .flex()
+                .child(self.sidebar(window, cx))
+                .child(div().flex_1().min_w_0().h_full().child(page))
+                .into_any_element();
+        }
         let rows = self.shown.len().div_ceil(g.cols);
         // Item 0 is the continue-reading band, item 1 the toolbar's slot, then rows of covers.
         if self.grid_shape != (g.cols, self.shown.len()) {
@@ -196,13 +204,40 @@ impl Folio {
                         .child(commas(n)),
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.show_gallery(None);
                     this.folder = to.clone();
                     this.refilter(cx);
                 }))
         };
+        let browsing = self.galleries.open.is_none();
+        let galleries = self.galleries.all.iter().enumerate().map(|(i, g)| {
+            let on = self.galleries.open.as_ref() == Some(&g.id);
+            let id = g.id.clone();
+            div()
+                .id(("gallery", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .h(px(32.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.sel).text_color(t.sel_ink).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.hover(|s| s.bg(t.hover)))
+                .child(div().flex_none().size(px(12.)).rounded(px(3.)).bg(Tint::cover(g.letter()).ground))
+                .child(div().min_w_0().truncate().child(g.title.clone()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.show_gallery(Some(id.clone()));
+                    cx.notify();
+                }))
+        });
+        let label = |s: &'static str| {
+            div().flex_none().px(px(10.)).pt(px(16.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child(s)
+        };
         let folders = self.folders.iter().enumerate().map(|(i, (name, n))| {
             let label = if name.is_empty() { "Not in a folder".into() } else { name.clone().into() };
-            row(i + 1, label, *n, self.folder.as_ref() == Some(name), Some(name.clone()))
+            row(i + 1, label, *n, browsing && self.folder.as_ref() == Some(name), Some(name.clone()))
         });
         let modes = Mode::ALL.iter().enumerate().map(|(i, &(mode, name))| {
             let on = t.mode == mode;
@@ -231,10 +266,7 @@ impl Folio {
             .p(px(8.))
             .flex()
             .flex_col()
-            .child(row(0, "All books".into(), self.books.len(), self.folder.is_none(), None))
-            .child(
-                div().px(px(10.)).pt(px(16.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child("Folders"),
-            )
+            .child(row(0, "All books".into(), self.books.len(), browsing && self.folder.is_none(), None))
             .child(
                 div()
                     .id("folders")
@@ -243,6 +275,8 @@ impl Folio {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
+                    .when(!self.galleries.all.is_empty(), |d| d.child(label("Galleries")).children(galleries))
+                    .child(label("Folders"))
                     .children(folders),
             )
             .child(div().flex().flex_none().pt(px(8.)).border_t_1().border_color(t.line).children(modes))
@@ -667,18 +701,30 @@ impl Folio {
         &mut self,
         key: &str,
         ctrl: bool,
+        shift: bool,
         typing: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let was_g = std::mem::take(&mut self.shelf_g);
         let g = self.grid(window);
         let last = self.shown.len().saturating_sub(1);
         let step = |c: Option<usize>, d: isize| match c {
             None => 0,
             Some(c) => c.saturating_add_signed(d).min(last),
         };
+        if self.galleries.open.is_some() {
+            let find = key == "/" || (ctrl && matches!(key, "k" | "f"));
+            if !find && key != "escape" {
+                return !ctrl && self.gallery_key(key, shift, was_g, window);
+            }
+            self.show_gallery(None);
+            if !find {
+                return true;
+            }
+        }
         match key {
-            "k" if ctrl => {
+            "k" | "f" if ctrl => {
                 let handle = gpui::Focusable::focus_handle(self.search.read(cx), cx);
                 window.focus(&handle, cx);
                 return true;
@@ -711,7 +757,24 @@ impl Folio {
         if self.shown.is_empty() {
             return false;
         }
+        // Vim: hjkl move, gg and G go to the ends, d and u move by three rows.
+        let key = match key {
+            _ if typing || ctrl => key,
+            "h" => "left",
+            "j" => "down",
+            "k" => "up",
+            "l" => "right",
+            _ => key,
+        };
         let to = match key {
+            "g" if !typing && !ctrl && shift => last,
+            "g" if !typing && !ctrl && was_g => 0,
+            "g" if !typing && !ctrl => {
+                self.shelf_g = true;
+                return true;
+            }
+            "d" if !typing => step(self.cursor, 3 * g.cols as isize),
+            "u" if !typing => step(self.cursor, -3 * g.cols as isize),
             "down" if typing => 0,
             "down" => step(self.cursor, g.cols as isize),
             "up" if !typing => step(self.cursor, -(g.cols as isize)),

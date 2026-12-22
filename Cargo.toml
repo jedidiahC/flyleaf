@@ -1,12 +1,15 @@
 [package]
-name = "folio"
+name = "flyleaf"
 version = "0.1.0"
 edition = "2024"
+default-run = "flyleaf"
 
 [dependencies]
 anyhow = "1.0.105"
 async-channel = "2.5.0"
+base64 = "0.23.1"
 ego-tree = "0.11.1"
+getrandom = "0.4.4"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 image = "0.25.10"

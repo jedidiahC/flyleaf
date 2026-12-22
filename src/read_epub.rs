@@ -1,10 +1,11 @@
 //! The EPUB reader. The type is the interface; everything else gets out of the way.
 use crate::{
-    app::{Folio, Screen, icon_button},
+    app::{Flyleaf, Screen, icon_button},
     cover::motif,
     epub::{Block, EpubBook, Kind},
     pixels,
     theme::{Tint, alpha},
+    timeline::RAIL,
 };
 use gpui::{
     AnyElement, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, ListAlignment,
@@ -37,7 +38,6 @@ pub struct EpubReader {
     before: Vec<usize>,
     chars: usize,
     pictures: HashMap<String, Picture>,
-    contents: bool,
     bars: bool,
 }
 
@@ -64,9 +64,10 @@ impl EpubReader {
             openers.insert(c.block, c.label.clone());
             let label = letters(&c.label);
             for ix in c.block..(c.block + 4).min(book.blocks.len()) {
-                if let Block::Text { kind: Kind::Heading(_), text, .. } = &book.blocks[ix]
-                    && label.contains(&letters(text))
-                {
+                let Block::Text { kind, text, .. } = &book.blocks[ix] else { continue };
+                // Some publishers set the chapter title as an ordinary paragraph.
+                let text = letters(text);
+                if text == label || (matches!(kind, Kind::Heading(_)) && label.contains(&text)) {
                     repeated.insert(ix);
                 }
             }
@@ -81,7 +82,6 @@ impl EpubReader {
             before,
             chars,
             pictures: HashMap::new(),
-            contents: false,
             bars: true,
         }
     }
@@ -105,7 +105,7 @@ impl EpubReader {
         })
     }
 
-    pub fn release(self, cx: &mut Context<Folio>) {
+    pub fn release(self, cx: &mut Context<Flyleaf>) {
         for (_, p) in self.pictures {
             if let Picture::Ready(image) = p {
                 cx.drop_image(image, None);
@@ -113,7 +113,35 @@ impl EpubReader {
         }
     }
 
-    fn share(&self) -> f32 {
+    /// Pictures still loading won't find their way back once another tab is in front.
+    pub fn rest(&mut self) {
+        self.pictures.retain(|_, p| !matches!(p, Picture::Loading));
+    }
+
+    /// A block as plain text.
+    pub fn plain(&self, item: usize) -> String {
+        match &self.book.blocks[item] {
+            Block::Text { kind: Kind::Heading(_), text, .. } => format!("# {text}"),
+            Block::Text { text, .. } => text.clone(),
+            Block::Image(_) => "(picture)".into(),
+            Block::Rule => "---".into(),
+        }
+    }
+
+    pub fn share_of(&self, item: usize) -> f32 {
+        self.before.get(item).map_or(1., |b| *b as f32 / self.chars.max(1) as f32)
+    }
+
+    pub fn item_at(&self, share: f32) -> usize {
+        let at = (share * self.chars as f32) as usize;
+        self.before.partition_point(|b| *b <= at).saturating_sub(1)
+    }
+
+    pub fn outline(&self) -> Vec<(SharedString, usize, usize)> {
+        self.book.toc.iter().map(|c| (c.label.clone().into(), c.depth, c.block)).collect()
+    }
+
+    pub fn share(&self) -> f32 {
         if self.list.is_scrolled_to_end() == Some(true) {
             return 1.;
         }
@@ -126,7 +154,7 @@ impl EpubReader {
     }
 }
 
-impl Folio {
+impl Flyleaf {
     fn epub(&mut self) -> Option<&mut EpubReader> {
         match &mut self.screen {
             Screen::Epub(r) => Some(r),
@@ -136,24 +164,22 @@ impl Folio {
 
     pub fn epub_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let line = self.bar();
-        let size = self.state.font_size;
+        let timeline = self.timeline(window, cx);
+        let contents = self.nav.contents;
+        let size = self.font_size();
         let opener = (window.viewport_size().height.as_f32() * 0.46).min(420.);
         let this = cx.entity();
         let Some(r) = self.epub() else { return div().into_any_element() };
         let share = r.share();
         let here = r.chapter();
         let chapter = here.map(|i| r.book.toc[i].label.clone()).unwrap_or_default();
-        let bars = r.bars || r.contents;
+        let bars = r.bars || contents;
         let minutes = (r.chars as f32 * (1. - share) / 5.7 / 240.).ceil() as usize;
         let left = match minutes {
             0 => "Finished".to_string(),
             1..60 => format!("{minutes} min left"),
             _ => format!("about {} h left", (minutes + 30) / 60),
         };
-        let contents = r.contents.then(|| {
-            r.book.toc.iter().map(|c| (SharedString::from(c.label.clone()), c.depth, c.block)).collect::<Vec<_>>()
-        });
         let text = list(r.list.clone(), move |ix, window, cx| {
             this.update(cx, |this, cx| this.epub_block(ix, size, opener, window, cx))
         })
@@ -182,20 +208,19 @@ impl Folio {
             .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
                 if let Some(r) = this.epub()
                     && r.bars
-                    && !r.contents
                 {
                     r.bars = false;
                     cx.notify();
                 }
             }))
-            .child(text)
+            .child(div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(text)).child(timeline))
             .when(bars, |d| {
                 d.child(
                     div()
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right_0()
+                        .right(px(RAIL))
                         .h(px(48.))
                         .px(px(12.))
                         .flex()
@@ -205,7 +230,11 @@ impl Folio {
                         .text_color(t.ink2)
                         .child(
                             icon_button("contents", "\u{E700}", t.ink2, t.hover)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| key(this, "t", w, cx))),
+                                .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                                    let _ = w;
+                                    this.nav.contents = !this.nav.contents;
+                                    cx.notify();
+                                })),
                         )
                         .child(div().flex_1().min_w_0().truncate().text_center().child(chapter))
                         .child(
@@ -225,9 +254,9 @@ impl Folio {
                 .child(
                     div()
                         .absolute()
-                        .bottom(px(3.))
+                        .bottom_0()
                         .left_0()
-                        .right_0()
+                        .right(px(RAIL))
                         .h(px(40.))
                         .px(px(20.))
                         .flex()
@@ -238,55 +267,6 @@ impl Folio {
                         .text_color(t.ink3)
                         .child(format!("{:.0}%", share * 100.))
                         .child(left),
-                )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(3.))
-                    .bg(t.line)
-                    .child(div().h_full().bg(line).w(relative(share))),
-            )
-            .when_some(contents, |d, items| {
-                d.child(
-                    div()
-                        .id("toc")
-                        .absolute()
-                        .top(px(56.))
-                        .left(px(12.))
-                        .w(px(340.))
-                        .max_h(px((window.viewport_size().height.as_f32() - 170.).max(200.)))
-                        .overflow_y_scroll()
-                        .occlude()
-                        .p(px(8.))
-                        .rounded(px(10.))
-                        .bg(t.sunk)
-                        .border_1()
-                        .border_color(t.line)
-                        .shadow(t.pop_shadow())
-                        .children(items.into_iter().enumerate().map(|(i, (label, depth, block))| {
-                            let on = here == Some(i);
-                            div()
-                                .id(("chapter", i))
-                                .pl(px(10. + 16. * depth.min(4) as f32))
-                                .pr(px(10.))
-                                .py(px(7.))
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .when(on, |d| d.bg(t.sel).text_color(t.sel_ink).font_weight(FontWeight::MEDIUM))
-                                .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    if let Some(r) = this.epub() {
-                                        r.contents = false;
-                                        r.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
-                                    }
-                                    cx.notify();
-                                }))
-                        })),
                 )
             })
             .into_any_element()
@@ -306,7 +286,7 @@ impl Folio {
         let Some(r) = self.epub() else { return div().into_any_element() };
         let book = r.book.clone();
         let leading = (size * 1.65).round();
-        let column = COLUMN.min(window.viewport_size().width.as_f32() - 80.);
+        let column = COLUMN.min(window.viewport_size().width.as_f32() - RAIL - 80.);
 
         let opener = r.openers.get(&ix).map(|label| {
             let tint = Tint::field(letter, t.mode);
@@ -482,7 +462,7 @@ impl Folio {
     }
 
     pub fn epub_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let size = self.state.font_size;
+        let size = self.font_size();
         let page = window.viewport_size().height.as_f32() - 40. - 2. * size * 1.65 - 52.;
         let Some(r) = self.epub() else { return false };
         match key {
@@ -495,7 +475,6 @@ impl Folio {
             "up" => r.list.scroll_by(px(-80.)),
             "home" => r.list.scroll_to(ListOffset::default()),
             "end" => r.list.scroll_to_end(),
-            "t" => r.contents = !r.contents,
             "+" | "=" => self.set_font_size(size + 1., cx),
             "-" => self.set_font_size(size - 1., cx),
             _ => return false,

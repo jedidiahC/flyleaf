@@ -1,4 +1,5 @@
 //! The shelf: which books exist, what they're called, and where you stopped reading.
+pub use crate::data_dir::data_dir;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
@@ -9,7 +10,9 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Format {
+    #[serde(rename = "pdf", alias = "Pdf")]
     Pdf,
+    #[serde(rename = "epub", alias = "Epub")]
     Epub,
 }
 
@@ -44,6 +47,16 @@ impl Book {
         }
     }
 
+    /// Does every word (already lowercase) turn up in the title, author or filename?
+    pub fn matches(&self, words: &[&str]) -> bool {
+        if words.is_empty() {
+            return true;
+        }
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let hay = format!("{} {} {name}", self.title, self.author.as_deref().unwrap_or("")).to_lowercase();
+        words.iter().all(|w| hay.contains(w))
+    }
+
     /// Stable name for this book's files in our cache.
     pub fn key(&self) -> String {
         let mut h = DefaultHasher::new();
@@ -62,6 +75,15 @@ pub struct Progress {
     /// A sentence from where you stopped (EPUB only).
     #[serde(default)]
     pub quote: Option<String>,
+    /// Vim marks: letter to page or block.
+    #[serde(default)]
+    pub marks: std::collections::BTreeMap<char, usize>,
+    /// How this PDF was last set up.
+    #[serde(default)]
+    pub view: crate::read_pdf::View,
+    /// Text size chosen for this EPUB.
+    #[serde(default)]
+    pub font_size: Option<f32>,
 }
 
 impl Progress {
@@ -78,13 +100,9 @@ pub struct State {
     pub theme: String,
     pub font_size: f32,
     pub progress: HashMap<String, Progress>,
-}
-
-pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("folio")
+    /// Books open in tabs, and the one last read.
+    pub tabs: Vec<String>,
+    pub last_tab: Option<String>,
 }
 
 pub fn load<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {

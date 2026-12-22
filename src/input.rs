@@ -60,6 +60,12 @@ impl TextInput {
         &self.content
     }
 
+    pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
+        self.clear(cx);
+        self.selected_range = text.len()..text.len();
+        self.content = text.into();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;

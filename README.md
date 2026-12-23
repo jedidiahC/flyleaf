@@ -104,5 +104,9 @@ Keys are files or folders inside the library, and the closest match wins. Refres
 - Colours, type, spacing and motion are written down in [design/tokens.md](design/tokens.md), with a clickable prototype
   in `design/index.html`
 
-The books in these screenshots are a demo library of public domain classics. Fonts are Schibsted Grotesk and Literata,
-both under the SIL Open Font License.
+## Licence
+
+flyleaf is under the [MIT licence](LICENSE). The parts it's built with keep their own: Schibsted Grotesk and Literata are
+under the SIL Open Font License (in `assets/fonts`), and PDFium's licences are in `vendor/pdfium`.
+
+The books in these screenshots are a demo library, mostly public domain classics.

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>flyleaf</title>
+  <path fill="#8E8E93" d="M246 0a128 128 0 0 1-128 128H10V52a52 52 0 0 1 52-52z"/>
+  <path fill="#FFF" d="M246 256a128 128 0 0 0-128-128H10v76a52 52 0 0 0 52 52z"/>
+</svg>

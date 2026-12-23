@@ -1218,6 +1218,7 @@ dependencies = [
  "async-channel",
  "base64",
  "ego-tree",
+ "embed-resource",
  "getrandom 0.4.4",
  "gpui",
  "gpui_platform",

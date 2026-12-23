@@ -177,14 +177,11 @@ fn draw(doc: &PdfDocument, index: usize, width: u32) -> Result<Bitmap> {
 }
 
 fn bind() -> Result<Pdfium> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-        dirs.push(dir);
-    }
-    dirs.push(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/pdfium/bin").into());
+    // Next to the exe, or in the checkout it was built in.
+    let exe = std::env::current_exe()?;
+    let dirs = exe.parent().map(PathBuf::from).into_iter().chain(exe.ancestors().map(|d| d.join("vendor/pdfium/bin")));
     let dll = dirs
-        .iter()
-        .map(|d| Pdfium::pdfium_platform_library_name_at_path(d))
+        .map(|d| Pdfium::pdfium_platform_library_name_at_path(&d))
         .find(|p| p.exists())
         .context("pdfium.dll is missing")?;
     Ok(Pdfium::new(Pdfium::bind_to_library(dll)?))

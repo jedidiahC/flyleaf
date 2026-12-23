@@ -47,7 +47,7 @@ impl<E: IntoElement + Styled + 'static> Arrive for E {}
 /// What an icon does, and the key that does it too.
 struct Tip {
     what: SharedString,
-    key: &'static str,
+    key: SharedString,
     theme: Theme,
 }
 
@@ -71,7 +71,7 @@ impl Render for Tip {
                     .line_height(px(20.))
                     .shadow(t.pop_shadow())
                     .child(self.what.clone())
-                    .when(!self.key.is_empty(), |d| d.child(div().opacity(0.62).child(self.key))),
+                    .when(!self.key.is_empty(), |d| d.child(div().opacity(0.62).child(self.key.clone()))),
             )
             .arrive("tip", POPOVER)
     }
@@ -79,9 +79,9 @@ impl Render for Tip {
 
 pub fn tip(
     what: impl Into<SharedString>,
-    key: &'static str,
+    key: impl Into<SharedString>,
     theme: Theme,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let what = what.into();
-    move |_, cx| cx.new(|_| Tip { what: what.clone(), key, theme }).into()
+    let (what, key) = (what.into(), key.into());
+    move |_, cx| cx.new(|_| Tip { what: what.clone(), key: key.clone(), theme }).into()
 }

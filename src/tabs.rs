@@ -54,6 +54,8 @@ impl Flyleaf {
     /// Put the book on show back in its tab, leaving the library.
     pub fn park(&mut self, cx: &mut Context<Self>) {
         self.remember_place();
+        self.close_panel(cx);
+        self.managing = false;
         let Some(i) = self.active.take() else { return };
         self.nav.rest(cx);
         let mut screen = std::mem::replace(&mut self.screen, Screen::Library);

@@ -3,7 +3,7 @@ use crate::{
     app::{Flyleaf, Screen},
     motion::{Arrive, POPOVER, glide},
     pixels,
-    theme::{Mode, Tint, bar},
+    theme::{Mode, Theme, Tint, bar},
 };
 use gpui::{
     AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, ListState,
@@ -60,6 +60,20 @@ fn tick_step(pages: usize, height: f32, gap: f32) -> usize {
         .into_iter()
         .find(|s| height * *s as f32 / pages.max(1) as f32 >= gap)
         .unwrap_or(1000)
+}
+
+/// Something laid over the page.
+pub fn sheet(t: Theme, w: f32) -> Div {
+    div()
+        .absolute()
+        .w(px(w))
+        .occlude()
+        .rounded(px(10.))
+        .bg(t.sunk)
+        .text_color(t.ink)
+        .border_1()
+        .border_color(t.line)
+        .shadow(t.pop_shadow())
 }
 
 impl Flyleaf {
@@ -568,18 +582,6 @@ impl Flyleaf {
     pub fn panels(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.theme;
         let mut out = Vec::new();
-        let sheet = |w: f32| {
-            div()
-                .absolute()
-                .w(px(w))
-                .occlude()
-                .rounded(px(10.))
-                .bg(t.sunk)
-                .text_color(t.ink)
-                .border_1()
-                .border_color(t.line)
-                .shadow(t.pop_shadow())
-        };
         let tall = window.viewport_size().height.as_f32();
         if self.nav.contents {
             let here = self.place();
@@ -616,7 +618,7 @@ impl Flyleaf {
                     }))
             });
             out.push(
-                sheet(360.)
+                sheet(t, 360.)
                     .id("toc")
                     .top(px(self.rail_top() + 12. - 40. + if pdf { 0. } else { 44. }))
                     .left(px(12.))
@@ -653,14 +655,19 @@ impl Flyleaf {
                 ("Esc", "Library, keeping the book open"),
                 ("q", "Close the book"),
             ];
+            let keys: Vec<(SharedString, SharedString)> = KEYS
+                .iter()
+                .map(|(k, what)| ((*k).into(), (*what).into()))
+                .chain(self.plugin_keys().into_iter().map(|(k, what)| (k.into(), what.into())))
+                .collect();
             let left = (window.viewport_size().width.as_f32() - 420.) / 2.;
             out.push(
-                sheet(420.)
-                    .top(px(((tall - 650.) / 2.).max(12.)))
+                sheet(t, 420.)
+                    .top(px(((tall - 140. - 30. * keys.len() as f32) / 2.).max(12.)))
                     .left(px(left))
                     .p(px(20.))
                     .child(div().mb(px(10.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Keys"))
-                    .children(KEYS.map(|(keys, what)| {
+                    .children(keys.into_iter().map(|(keys, what)| {
                         div()
                             .flex()
                             .py(px(5.))

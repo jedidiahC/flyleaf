@@ -1,0 +1,13 @@
+{
+  "flyleaf": 1,
+  "name": "Obsidian",
+  "about": "Link notes in your vault to the book you're reading, and start new ones.",
+  "run": ["flyleaf-obsidian"],
+  "icon": "\ue70b",
+  "key": "n",
+  "search": "Find a note to link",
+  "settings": [
+    { "key": "vault", "label": "Vault", "kind": "folder" },
+    { "key": "folder", "label": "New notes", "kind": "folder", "within": "vault" }
+  ]
+}

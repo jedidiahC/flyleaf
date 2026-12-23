@@ -182,6 +182,8 @@ pub struct State {
     pub name: String,
     /// Folders unfolded in the sidebar.
     pub open_folders: BTreeSet<String>,
+    /// Plugins you've turned on. None are to begin with.
+    pub plugins: BTreeSet<String>,
 }
 
 pub fn load<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {

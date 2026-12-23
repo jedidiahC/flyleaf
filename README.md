@@ -81,6 +81,20 @@ on 127.0.0.1 only, with a new token each run.
 Agents can also build **galleries**: library pages of their own, such as a course with steps to tick off, a reading list
 with notes and page ranges, or a shelf that fills itself from a search.
 
+## Plugins
+
+Plugins add a panel to the reader. Turn them on in Settings, at the bottom of the library's sidebar.
+
+**Obsidian** comes with flyleaf. Press `n` in a book to see its notes, link others by searching your vault, or start a
+new one. `Enter` opens a linked note in Obsidian. The link is a `flyleaf` property in the note, so it survives renaming
+the note and you can query it. It's the only thing the plugin changes in a note.
+
+It finds the vault you have open and puts new notes in a `Books` folder, inside Obsidian's own folder for new notes if
+you've set one. You can change both under its switch.
+
+A plugin is a small program in any language that answers questions in JSON. [docs/plugins.md](docs/plugins.md) shows how
+to write one.
+
 ## Shelving without moving files
 
 To file books under other folders and leave the disk alone, map them in `%LOCALAPPDATA%\flyleaf\shelves.json`:

@@ -183,7 +183,9 @@ impl Flyleaf {
     pub fn epub_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let timeline = self.timeline(window, cx);
-        let contents = self.nav.contents;
+        let plugins = self.plugin_buttons(t.ink2, t.hover, cx);
+        // Bars stay while something hangs from them.
+        let contents = self.nav.contents || self.panel.is_some();
         let size = self.font_size();
         let opener = (window.viewport_size().height.as_f32() * 0.46).min(420.);
         let this = cx.entity();
@@ -269,6 +271,7 @@ impl Flyleaf {
                                 })),
                         )
                         .child(div().flex_1().min_w_0().truncate().text_center().child(chapter))
+                        .children(plugins)
                         .child(
                             icon_button("smaller", "\u{E8E7}", t.ink2, t.hover)
                                 .tooltip(tip("Smaller text", "-", t))
@@ -315,7 +318,7 @@ impl Flyleaf {
             loop {
                 cx.background_executor().timer(IDLE).await;
                 let again = this.update(cx, |this, cx| {
-                    let open = this.nav.contents;
+                    let open = this.nav.contents || this.panel.is_some();
                     // Another tab has its own; `rest` lets this one start afresh.
                     if this.doc() != doc {
                         return false;

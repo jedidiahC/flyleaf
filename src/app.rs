@@ -7,8 +7,11 @@ use crate::{
     input::TextInput,
     library::{self, Book, Format, Progress, State},
     motion::{self, Arrive, along, tip, within},
+    panel::Panel,
     pdf::{Opened, PdfEngine},
     pixels,
+    plugin_settings::Settings,
+    plugins::{self, Plugin},
     read_epub::EpubReader,
     read_pdf::PdfReader,
     theme::{Mode, Theme, Tint, mix},
@@ -18,7 +21,7 @@ use crate::{
 };
 use anyhow::{Result, anyhow};
 use gpui::{
-    AnimationExt, AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment,
+    AnimationExt, AnyElement, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment,
     ListState, RenderImage, Rgba, SharedString, Stateful, Subscription, Window,
     WindowControlArea, div, prelude::*, px, relative,
 };
@@ -114,6 +117,15 @@ pub struct Flyleaf {
     /// Last session's tabs still have to be put back.
     pub restoring: bool,
     pub galleries: Galleries,
+    pub plugins: Vec<Plugin>,
+    /// The plugin panel over the book on show.
+    pub panel: Option<Panel>,
+    pub panel_search: Entity<TextInput>,
+    pub plugin_ticket: u64,
+    /// The sheet for turning plugins on and off is open.
+    pub managing: bool,
+    /// Settings on that sheet, by plugin.
+    pub settings: HashMap<String, Settings>,
     /// First `g` of `gg` on the shelf.
     pub shelf_g: bool,
     pub engine: PdfEngine,
@@ -153,7 +165,9 @@ impl Flyleaf {
         }
         let theme = Theme::of(Mode::from_name(&state.theme));
         let search = cx.new(|cx| TextInput::new("Search", cx));
+        let panel_search = cx.new(|cx| TextInput::new("Search", cx));
         let subs = vec![
+            cx.observe(&panel_search, |this, _, cx| this.panel_typed(cx)),
             cx.observe(&search, |this, _, cx| this.refilter(cx)),
             cx.on_app_quit(|this, _| {
                 this.remember_place();
@@ -206,6 +220,12 @@ impl Flyleaf {
             next_tab: 1,
             restoring: true,
             galleries: Galleries::load(),
+            plugins: plugins::find(Vec::new()),
+            panel: None,
+            panel_search,
+            plugin_ticket: 0,
+            managing: false,
+            settings: HashMap::new(),
             shelf_g: false,
             engine: PdfEngine::start(),
             focus,
@@ -731,11 +751,35 @@ impl Flyleaf {
             cx.notify();
             return;
         }
+        // The shelf underneath mustn't hear what's typed into the sheet.
+        if self.managing {
+            if k.key == "escape" {
+                self.managing = false;
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(ours) = self.panel_key(e, window, cx) {
+            if ours {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         let handled = match &self.screen {
             Screen::Library if self.welcome.is_some() => self.welcome_key(&k.key, window, cx),
             Screen::Library => self.library_key(&k.key, m.control, m.shift, typing, window, cx),
-            Screen::Pdf(_) => self.reader_key(e, window, cx) || self.pdf_key(&k.key, m.shift, window, cx),
-            Screen::Epub(_) => self.reader_key(e, window, cx) || self.epub_key(&k.key, m.shift, window, cx),
+            Screen::Pdf(_) => {
+                self.reader_key(e, window, cx)
+                    || self.pdf_key(&k.key, m.shift, window, cx)
+                    || self.plugin_key(e, window, cx)
+            }
+            Screen::Epub(_) => {
+                self.reader_key(e, window, cx)
+                    || self.epub_key(&k.key, m.shift, window, cx)
+                    || self.plugin_key(e, window, cx)
+            }
             _ if matches!(k.key.as_str(), "escape" | "q") => {
                 self.close_active(window, cx);
                 true
@@ -955,7 +999,19 @@ impl Render for Flyleaf {
         let t = self.theme;
         let bar = self.title_bar(window, cx);
         let reading = matches!(self.screen, Screen::Pdf(_) | Screen::Epub(_));
-        let panels = if reading { self.panels(window, cx) } else { Vec::new() };
+        let mut panels = if reading { self.panels(window, cx) } else { Vec::new() };
+        panels.extend(self.panel_view(window, cx));
+        if matches!(self.screen, Screen::Library) {
+            panels.extend(self.plugins_view(window, cx));
+        }
+        if !self.managing && !self.settings.is_empty() {
+            self.settings.clear();
+            window.focus(&self.focus, cx);
+        }
+        // A panel that closed under your hands leaves the keys to the window.
+        if self.panel.is_none() && gpui::Focusable::focus_handle(self.panel_search.read(cx), cx).is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
         let body = match self.screen {
             Screen::Library | Screen::Asleep => self.shelf(window, cx),
             Screen::Fetching(_) | Screen::Failed(_) => self.waiting(cx),
@@ -1002,7 +1058,7 @@ fn news(new: usize, gone: usize, asked: bool) -> Option<String> {
     }
 }
 
-pub fn icon_button(id: &'static str, icon: &'static str, ink: Rgba, hover: Rgba) -> Stateful<Div> {
+pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<SharedString>, ink: Rgba, hover: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -1017,7 +1073,7 @@ pub fn icon_button(id: &'static str, icon: &'static str, ink: Rgba, hover: Rgba)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(|s| s.opacity(0.6))
-        .child(icon)
+        .child(icon.into())
 }
 
 /// Covers asked for while drawing are started once that frame is done.

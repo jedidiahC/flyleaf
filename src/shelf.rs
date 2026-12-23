@@ -14,6 +14,8 @@ use gpui::{
 const SIDEBAR: f32 = 232.;
 const RAIL: f32 = 36.;
 const TOOLBAR: f32 = 72.;
+/// As tall as the title bar, with its words level with Settings beside it.
+const STATUS: f32 = 40.;
 const MIN_COVER: f32 = 148.;
 const GAP: f32 = 26.;
 
@@ -129,7 +131,7 @@ impl Flyleaf {
         })
         .size_full();
 
-        let rail = self.shown.len() >= 60 && height - 72. - rail_top >= 330.;
+        let rail = self.shown.len() >= 60 && height - 40. - STATUS - rail_top >= 330.;
         let status = self.status();
         div()
             .size_full()
@@ -275,6 +277,57 @@ impl Flyleaf {
                 this.show_gallery(None);
                 this.show_folder(None, cx);
             }));
+        div()
+            .flex_none()
+            .w(px(self.sidebar_width(window)))
+            .h_full()
+            .bg(t.sunk)
+            .p(px(8.))
+            .pb(px((STATUS - 32.) / 2.))
+            .flex()
+            .flex_col()
+            .child(all)
+            .child(
+                div()
+                    .id("folders")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .when(!self.galleries.all.is_empty(), |d| d.child(label("Galleries")).children(galleries))
+                    .child(label("Folders"))
+                    .children(folders),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .pt(px(8.))
+                    .child(
+                        row(self.folders.len() + 1, false)
+                            .flex_1()
+                            .gap(px(10.))
+                            .text_color(t.ink2)
+                            // Not a place you're in, so it doesn't look like the folder that is.
+                            .when(self.managing, |d| d.bg(t.hover).text_color(t.ink))
+                            .child(div().flex_none().font_family("Segoe Fluent Icons").text_size(px(14.)).child("\u{E713}"))
+                            .child("Settings")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_settings(cx))),
+                    )
+                    .child(
+                        icon_button("light", "\u{E793}", t.ink2, t.hover)
+                            .tooltip(tip("Change the light", "", t))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_mode(this.theme.mode.next(), cx))),
+                    ),
+            )
+    }
+
+    /// Day, Dusk or Night, with a thumb that slides to the one you pick.
+    pub fn light_switch(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
         let modes = Mode::ALL.iter().enumerate().map(|(i, &(mode, name))| {
             let on = t.mode == mode;
             let swatch = [rgb(0xFFFFFF), rgb(0xF6E1D4), rgb(0x141416)][i];
@@ -296,41 +349,16 @@ impl Flyleaf {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_mode(mode, cx)))
         });
         div()
-            .flex_none()
-            .w(px(self.sidebar_width(window)))
-            .h_full()
-            .bg(t.sunk)
-            .p(px(8.))
+            .relative()
             .flex()
-            .flex_col()
-            .child(all)
             .child(
-                div()
-                    .id("folders")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .when(!self.galleries.all.is_empty(), |d| d.child(label("Galleries")).children(galleries))
-                    .child(label("Folders"))
-                    .children(folders),
-            )
-            .child(
-                div().flex_none().pt(px(8.)).border_t_1().border_color(t.line).child(
-                    div()
-                        .relative()
-                        .flex()
-                        .child(
-                            div().absolute().top_0().h_full().w(relative(1. / 3.)).rounded(px(6.)).bg(t.hover).with_spring(
-                                "mode",
-                                glide(Mode::ALL.iter().position(|m| m.0 == t.mode).unwrap_or(0) as f32),
-                                |d, i| d.left(relative(i / 3.)),
-                            ),
-                        )
-                        .children(modes),
+                div().absolute().top_0().h_full().w(relative(1. / 3.)).rounded(px(6.)).bg(t.hover).with_spring(
+                    "mode",
+                    glide(Mode::ALL.iter().position(|m| m.0 == t.mode).unwrap_or(0) as f32),
+                    |d, i| d.left(relative(i / 3.)),
                 ),
             )
+            .children(modes)
     }
 
     /// Continue reading, in the colour of the book you left.
@@ -886,7 +914,7 @@ impl Flyleaf {
         let line = div().min_w_0().truncate().child(left);
         div()
             .flex_none()
-            .h(px(32.))
+            .h(px(STATUS))
             .px(px(40.))
             .flex()
             .items_center()

@@ -203,6 +203,7 @@ impl Flyleaf {
     pub fn pdf_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let timeline = self.timeline(window, cx);
+        let plugins = self.plugin_buttons(t.desk_ink, t.desk_line, cx);
         let Some(r) = self.pdf() else { return div().into_any_element() };
         let scale = r.scale(window);
         if scale != r.laid_out {
@@ -291,6 +292,7 @@ impl Flyleaf {
                             .items_center()
                             .justify_end()
                             .gap_1()
+                            .children(plugins)
                             .child(
                                 button(
                                     "facing",

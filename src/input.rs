@@ -63,6 +63,11 @@ impl TextInput {
         self
     }
 
+    /// Change what it says while empty.
+    pub fn hint(&mut self, placeholder: String) {
+        self.placeholder = placeholder.into();
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }

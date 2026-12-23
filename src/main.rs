@@ -1,28 +1,26 @@
+//! flyleaf, an ebook reader. Where things are:
+//!
+//! - `app`: the window. It holds everything on show, loads books and covers, and keeps the tabs.
+//! - `shelf`, `gallery`, `reader`, `welcome`: the screens. Each adds its own part to `app::Flyleaf`.
+//! - `plugins`, `control`: ways in from outside, for plugins and for agents.
+//! - `ui`: the look, the motion, and the pieces screens share.
+//! - `books`: files on disk and what's inside them. It never touches the window.
+//! - `store`: what's remembered between runs.
+//!
+//! `src/bin` has the two programs that run beside it: the MCP server, and the Obsidian plugin.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
+mod books;
 mod control;
-mod cover;
 mod data_dir;
-mod endpaper;
-mod epub;
-mod fetch;
 mod gallery;
-mod input;
-mod library;
-mod motion;
-mod palette;
-mod panel;
-mod pdf;
-mod pixels;
-mod plugin_settings;
 mod plugins;
-mod read_epub;
-mod read_pdf;
+mod reader;
 mod shelf;
+mod store;
 mod system;
-mod tabs;
-mod theme;
-mod timeline;
+mod ui;
 mod welcome;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -60,7 +58,7 @@ fn main() {
         if let Err(e) = cx.text_system().add_fonts(fonts) {
             eprintln!("fonts: {e:#}");
         }
-        input::bind_keys(cx);
+        ui::input::bind_keys(cx);
         cx.set_reduce_motion(system::wants_stillness());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

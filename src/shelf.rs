@@ -49,7 +49,7 @@ fn size_label(bytes: u64) -> String {
     }
 }
 
-fn count(n: usize) -> String {
+pub fn count(n: usize) -> String {
     format!("{} {}", commas(n), if n == 1 { "book" } else { "books" })
 }
 
@@ -62,7 +62,7 @@ impl Flyleaf {
         Grid { inset, cols, cover: ((room - GAP * (cols - 1) as f32) / cols as f32).floor() }
     }
 
-    fn sidebar_width(&self, window: &Window) -> f32 {
+    pub fn sidebar_width(&self, window: &Window) -> f32 {
         if window.viewport_size().width.as_f32() < 1180. { 216. } else { SIDEBAR }
     }
 
@@ -74,33 +74,8 @@ impl Flyleaf {
     }
 
     pub fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme;
-        if self.state.root.is_none() {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .child(crate::app::heading("Where are your books?"))
-                .child(div().text_color(t.ink2).child("Pick a folder. Nothing in it is moved, copied or changed."))
-                .child(
-                    div()
-                        .id("choose")
-                        .px_4()
-                        .h(px(36.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .bg(t.sel)
-                        .text_color(t.sel_ink)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .child("Choose a folder")
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                )
-                .into_any_element();
+        if self.welcome.is_some() {
+            return self.welcome_view(window, cx);
         }
 
         let g = self.grid(window);
@@ -338,7 +313,7 @@ impl Flyleaf {
     fn band(&mut self, g: &Grid, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let mut open: Vec<Book> = self.last_opened().into_iter().cloned().collect();
         if open.is_empty() {
-            return None;
+            return self.first_band(g, window, cx);
         }
         let book = open.remove(0);
         let t = self.theme;
@@ -453,6 +428,79 @@ impl Flyleaf {
                         ),
                 )
                 .child(div().flex().flex_none().items_end().gap(px(16.)).children(small)),
+        )
+    }
+
+    /// Nothing opened yet: three books to start with.
+    fn first_band(&mut self, g: &Grid, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let books = self.first.clone();
+        if books.is_empty() {
+            return None;
+        }
+        let t = self.theme;
+        let size = window.viewport_size();
+        let ask = match self.state.name.as_str() {
+            "" => "Where to first?".to_string(),
+            name => format!("Where to first, {name}?"),
+        };
+        let room = size.width.as_f32() >= 1100.;
+        let covers: Vec<_> = books
+            .into_iter()
+            .filter(|_| room)
+            .enumerate()
+            .map(|(i, b)| {
+                let real = self.cover_for(&b, cx);
+                div()
+                    .id(("first", i))
+                    .cursor_pointer()
+                    .child(cover(&b, 148., real).shadow(t.cover_shadow()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(b.clone(), cx)))
+            })
+            .collect();
+        Some(
+            div()
+                .w_full()
+                .h(px(if size.height.as_f32() < 760. { 280. } else { 328. }))
+                .px(px(g.inset))
+                .flex()
+                .items_center()
+                .gap(px(56.))
+                .bg(t.sunk)
+                .child(
+                    div().flex_1().min_w_0().child(
+                        div()
+                            .max_w(px(420.))
+                            .child(
+                                div().text_size(px(32.)).line_height(px(36.)).font_weight(FontWeight::BOLD).child(ask),
+                            )
+                            .child(
+                                div().mt(px(12.)).text_size(px(16.)).line_height(px(25.)).text_color(t.ink2).child(
+                                    "Open anything. flyleaf keeps your place, and next time this is where you\u{2019}ll pick it up.",
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_size(px(13.))
+                                    .text_color(t.ink3)
+                                    .child("Press")
+                                    .child(
+                                        div()
+                                            .px(px(6.))
+                                            .rounded(px(4.))
+                                            .bg(t.hover)
+                                            .text_color(t.ink2)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child("?"),
+                                    )
+                                    .child("inside a book for the keys."),
+                            ),
+                    ),
+                )
+                .child(div().flex().flex_none().items_end().gap(px(24.)).children(covers)),
         )
     }
 

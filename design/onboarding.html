@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>flyleaf onboarding prototype</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+<style>
+@font-face{font-family:"Schibsted Grotesk";font-weight:400;src:url(../assets/fonts/SchibstedGrotesk-400.ttf)}
+@font-face{font-family:"Schibsted Grotesk";font-weight:500;src:url(../assets/fonts/SchibstedGrotesk-500.ttf)}
+@font-face{font-family:"Schibsted Grotesk";font-weight:600;src:url(../assets/fonts/SchibstedGrotesk-600.ttf)}
+@font-face{font-family:"Schibsted Grotesk";font-weight:700;src:url(../assets/fonts/SchibstedGrotesk-700.ttf)}
+@font-face{font-family:Literata;font-weight:400;src:url(../assets/fonts/Literata-400.ttf)}
+@font-face{font-family:Literata;font-weight:400;font-style:italic;src:url(../assets/fonts/Literata-400i.ttf)}
+@font-face{font-family:Literata;font-weight:600;src:url(../assets/fonts/Literata-600.ttf)}
+#app{transition:background .4s var(--ease),color .4s var(--ease)}
+#bar{transition:background .4s var(--ease)}
+#bar select{height:26px;padding:0 8px;border-radius:13px;font-size:13px;color:var(--ink2);box-shadow:inset 0 0 0 1px var(--line);background:var(--sunk)}
+#stage{flex:1;min-height:0;display:flex;position:relative}
+
+/* Left: the endpaper. Right: the flyleaf. */
+#end{width:50%;flex:none;position:relative;overflow:hidden;background:var(--sunk);transition:width .7s var(--ease),background .4s var(--ease)}
+#tiles{position:absolute;inset:0;transition:opacity .35s var(--ease)}
+#tiles i{position:absolute;background:var(--g,var(--sunk));transition:background .5s var(--ease)}
+#tiles i b{position:absolute;inset:0;background:var(--s,var(--hover));transition:background .5s var(--ease)}
+#gut{position:absolute;top:0;bottom:0;right:0;width:1px;background:rgba(0,0,0,.16);z-index:2}
+#leaf{flex:1;position:relative;background:var(--bg);transition:background .4s var(--ease);overflow:hidden}
+.pg-{position:absolute;inset:0;padding:0 clamp(40px,11%,120px);display:flex;flex-direction:column;justify-content:center;transition:opacity .2s var(--ease);opacity:0;pointer-events:none;visibility:hidden}
+.pg-.on{opacity:1;pointer-events:auto;visibility:visible}
+.in{max-width:460px;width:100%}
+.folio{position:absolute;bottom:28px;right:40px;font:italic 400 15px/20px var(--serif);color:var(--ink3)}
+.back{position:absolute;bottom:20px;left:28px;height:36px;padding:0 12px;border-radius:6px;color:var(--ink2)}.back:hover{background:var(--hover);color:var(--ink)}
+h1,h2,p{margin:0}
+.word{font:600 56px/60px var(--serif);letter-spacing:-.03em}
+.pos{font:italic 400 17px/28px var(--serif);color:var(--ink3);margin-top:6px}
+.def{font:400 20px/33px var(--serif);color:var(--read);margin-top:16px}
+h2{font:700 32px/36px var(--ui);letter-spacing:-.03em}
+.say{font-size:16px;line-height:25px;color:var(--ink2);margin-top:12px}
+.acts{display:flex;align-items:center;gap:12px;margin-top:32px}
+.lbl{font-size:13px;color:var(--ink3);margin:40px 0 6px}
+.src{display:flex;align-items:center;gap:12px;width:calc(100% + 24px);margin:0 -12px;height:52px;padding:0 12px;border-radius:6px}
+.src:hover{background:var(--hover)}.src span{flex:1}.src strong{display:block;font-weight:600}.src em{font-style:normal;font-size:13px;color:var(--ink3);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src u{text-decoration:none;color:var(--ink2)}
+#end.drop{outline:3px solid var(--ink);outline-offset:-12px}
+
+.num{font:700 88px/88px var(--ui);letter-spacing:-.045em}
+.now{height:24px;margin-top:20px;font:400 16px/24px var(--serif);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tops{margin-top:24px;border-top:1px solid var(--line)}
+.tops div{display:flex;justify-content:space-between;height:36px;align-items:center;border-bottom:1px solid var(--line)}.tops u{text-decoration:none;color:var(--ink3);font-size:13px}
+
+.light{display:flex;gap:16px;margin-top:32px}
+.light button{flex:1;border-radius:8px;overflow:hidden;position:relative}.light button::after{content:'';position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line);pointer-events:none}
+.light .sheet{display:block;height:104px;padding:22px 18px;font:400 44px/60px var(--serif);letter-spacing:-.02em}
+.light .nm{display:flex;align-items:center;height:40px;padding:0 14px;font-weight:500;color:var(--ink2)}
+.light [aria-checked=true]::after{box-shadow:inset 0 0 0 2px var(--ink)}.light [aria-checked=true] .nm{color:var(--ink);font-weight:600}
+.passage{font:400 20px/33px var(--serif);color:var(--read);margin-top:32px}
+
+.plate{border:1px solid var(--ink3);padding:36px 36px 30px;outline:1px solid var(--line);outline-offset:5px;text-align:center}
+.plate small{display:block;font:italic 400 17px/24px var(--serif);color:var(--ink2)}
+.plate input{width:100%;text-align:center;font:400 34px/48px var(--serif);letter-spacing:-.01em;border-bottom:1px solid var(--line);margin-top:10px;height:60px;color:var(--ink);user-select:text}
+.plate input:focus{border-color:var(--ink);outline:none}.plate input::placeholder{color:var(--ink3);opacity:.6}
+.plate p{margin-top:18px;font-size:13px;color:var(--ink3)}
+
+/* After: the endpaper narrows into the sidebar. */
+#side2{position:absolute;inset:0;width:232px;padding:8px;opacity:0;pointer-events:none;transition:opacity .3s .35s var(--ease)}
+#side2 div{height:32px;padding:0 10px;display:flex;align-items:center;justify-content:space-between;border-radius:6px}#side2 div u{text-decoration:none;color:var(--ink3);font-size:13px}
+#side2 div:first-child{background:var(--sel);color:var(--selink);font-weight:500}#side2 div:first-child u{color:inherit}#side2 p{padding:16px 10px 4px;font-size:13px;color:var(--ink3)}
+.done #end{width:232px}.done #tiles{opacity:0}.done #side2{opacity:1;pointer-events:auto}
+#lib{position:absolute;inset:0;opacity:0;visibility:hidden;overflow:auto;scrollbar-width:none;transition:opacity .4s .45s var(--ease)}
+.done #lib{opacity:1;visibility:visible}
+#first{min-height:328px;background:var(--sunk);display:flex;align-items:center;gap:56px;padding:28px 40px}
+#first .t{flex:1;max-width:420px}#first .three{display:flex;gap:24px;align-items:flex-end;margin-left:auto}
+#first .three button{border-radius:2px}
+kbd{font:500 12px/18px var(--ui);background:var(--hover);border-radius:4px;padding:1px 6px;color:var(--ink2)}
+#lib .bar2{height:72px;display:flex;align-items:center;gap:12px;padding:0 40px}#lib .bar2 h1{font:700 24px/30px var(--ui);letter-spacing:-.025em}#lib .bar2 span{color:var(--ink3)}
+#wall{display:grid;grid-template-columns:repeat(auto-fill,148px);justify-content:space-between;gap:30px 26px;padding:0 40px 40px}
+@media(max-height:680px){.word{font-size:44px;line-height:48px}.lbl{margin-top:20px}.src{height:46px}.acts{margin-top:20px}}
+@media(max-width:900px){#end{width:36%}#first .three{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app" data-t="night">
+  <header id="bar"><strong>flyleaf</strong><span id="where"></span><i class="sp"></i>
+    <select id="jump" aria-label="Prototype state">
+      <option value="start">Start again</option><option value="bare">Start: no folders found</option><option value="empty">Folder with no books</option><option value="gone">Drive not connected</option><option value="light">Choosing the light</option><option value="name">Bookplate</option><option value="library">First look at the library</option>
+    </select>
+    <span class="win" aria-hidden="true"><svg viewBox="0 0 46 40"><path d="M18 20.5h10"/></svg><svg viewBox="0 0 46 40"><path d="M18.5 15.5h9v9h-9z"/></svg><svg viewBox="0 0 46 40"><path d="M18 15l10 10M28 15L18 25"/></svg></span></header>
+  <div id="stage">
+    <div id="end"><div id="tiles" aria-hidden="true"></div><div id="side2"></div><i id="gut"></i></div>
+    <main id="leaf">
+      <section class="pg-" data-p="start"><div class="in">
+        <h1 class="word">flyleaf</h1><p class="pos">noun</p>
+        <p class="def">The blank page at the front of a book, before anything has been written.</p>
+        <div id="found"></div>
+        <div class="acts"><button class="btn" data-pick="Books">Choose a folder</button><span style="color:var(--ink3)">or drop one anywhere</span></div>
+        <p class="say" style="font-size:13px;line-height:20px;color:var(--ink3);margin-top:20px">Your files are only read. Nothing is moved, copied or changed.</p>
+      </div><span class="folio">i</span></section>
+
+      <section class="pg-" data-p="read"><div class="in">
+        <div class="num" id="n" aria-live="off">0</div>
+        <p class="say" id="what" style="margin-top:8px"></p>
+        <p class="now" id="now"></p>
+        <div class="tops" id="tops"></div>
+        <div class="acts"><button class="btn" data-go="light">Continue</button><span id="wait" style="color:var(--ink3)"></span></div>
+      </div><button class="back" data-go="start">Back</button><span class="folio">ii</span></section>
+
+      <section class="pg-" data-p="empty"><div class="in">
+        <h2>No books in there</h2><p class="say">flyleaf looked through Downloads and every folder inside it, and didn’t find a PDF or EPUB.</p>
+        <div class="acts"><button class="btn" data-pick="Books">Choose another folder</button><button class="btn q" data-go="light">Use it anyway</button></div>
+        <p class="say" style="font-size:13px;line-height:20px;color:var(--ink3);margin-top:20px">Books you add later turn up by themselves.</p>
+      </div><button class="back" data-go="start">Back</button><span class="folio">ii</span></section>
+
+      <section class="pg-" data-p="gone"><div class="in">
+        <h2>That folder is out of reach</h2><p class="say">It’s on Google Drive, and Drive isn’t connected right now. Start Drive, and flyleaf will carry on from here.</p>
+        <div class="acts"><button class="btn" data-pick="Library">Try again</button><button class="btn q" data-go="start">Choose another folder</button></div>
+      </div><button class="back" data-go="start">Back</button><span class="folio">ii</span></section>
+
+      <section class="pg-" data-p="light"><div class="in" style="max-width:520px">
+        <h2>What light do you read in?</h2>
+        <div class="light" role="radiogroup" aria-label="Theme" id="lights"></div>
+        <p class="passage">The lamp made a small room inside the larger one, and for an hour nothing outside it mattered.</p>
+        <div class="acts"><button class="btn" data-go="name">Continue</button><span style="color:var(--ink3)">You can change it any time.</span></div>
+      </div><button class="back" data-go="read">Back</button><span class="folio">iii</span></section>
+
+      <section class="pg-" data-p="name"><div class="in">
+        <div class="plate"><small>This library belongs to</small><input id="who" maxlength="40" placeholder="Your name" aria-label="Your name" autocomplete="off" spellcheck="false"><p id="plate"></p></div>
+        <div class="acts" style="margin-top:40px"><button class="btn" data-go="library">Open the library</button><span style="color:var(--ink3)" id="opt">Or leave it blank.</span></div>
+      </div><button class="back" data-go="light">Back</button><span class="folio">iv</span></section>
+
+      <div id="lib"></div>
+    </main>
+  </div>
+</div>
+<script src="data.js"></script>
+<script src="covers.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const app=$('#app'),q=new URLSearchParams(location.search),calm=matchMedia('(prefers-reduced-motion: reduce)').matches||q.has('still');
+const commas=n=>n.toLocaleString('en');
+const TOTAL=LIB.length;
+const THEMES=[['day','Day','#FFFFFF','#1B1B1B'],['dusk','Dusk','#F6E1D4','#33211B'],['night','Night','#141416','#CFCDC9']];
+
+// ---- endpaper: one tile stands for a handful of books, and takes the colour of one of them ----
+let tiles=[],timer=0,count=0;
+const COLS=8;
+function lay(){
+  const box=$('#end').getBoundingClientRect(),w=innerWidth*(innerWidth>900?.5:.36)/COLS,rows=Math.ceil(box.height/w),r=rng(hash('flyleaf'));
+  tiles=[];let s='';
+  for(let y=0;y<rows;y++)for(let x=0;x<COLS;x++){
+    const k=r(),rad=k<.52?Q[Math.floor(r()*4)]:k<.66?'50%':k<.86?(r()<.5?'100% 0 100% 0':'0 100% 0 100%'):'0',none=k>=.95;
+    const inset=k>=.52&&k<.66?'14%':'0';
+    s+=`<i style="left:${x*w}px;top:${y*w}px;width:${w+.6}px;height:${w+.6}px"><b style="border-radius:${rad};inset:${inset};${none?'opacity:0':''}"></b></i>`;
+    tiles.push({tone:1+Math.floor(r()*3)});
+  }
+  $('#tiles').innerHTML=s;$$('#tiles i').forEach((e,i)=>tiles[i].el=e);
+  // Which book each tile stands for, in the order the disk gives them up; and the order tiles light in.
+  const pick=rng(7);tiles.forEach(t=>t.l=LIB[Math.floor(pick()*TOTAL)].l);
+  order=tiles.map((_,i)=>[pick(),i]).sort((a,b)=>a[0]-b[0]).map(a=>a[1]);
+}
+let order=[];
+const paint=(t,l)=>{const p=PAL[l];t.el.style.setProperty('--g',p[0]);t.el.style.setProperty('--s',p[t.tone])};
+const blank=()=>tiles.forEach(t=>{t.el.style.removeProperty('--g');t.el.style.removeProperty('--s')});
+function sortTiles(now){ // the last book is in: the whole page falls into A to Z
+  const ls=tiles.map(t=>t.l).sort((a,b)=>(a==='#')-(b==='#')||a.localeCompare(b));
+  tiles.forEach((t,i)=>{t.el.style.transitionDelay=t.el.firstChild.style.transitionDelay=now?'':(Math.floor(i/COLS)*45+i%COLS*18)+'ms';paint(t,ls[i])});
+}
+
+// ---- reading the shelves ----
+const seen=LIB.map((b,i)=>[hash(b.t+i),b]).sort((a,b)=>a[0]-b[0]).map(a=>a[1]);
+function tops(n){const c={};for(const b of seen.slice(0,n))c[b.f]=(c[b.f]||0)+1;
+  $('#tops').innerHTML=Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([f,k])=>`<div>${esc(f)}<u>${commas(k)}</u></div>`).join('')}
+function at(n){
+  count=n;$('#n').textContent=commas(n);const lit=Math.floor(tiles.length*n/TOTAL);
+  order.slice(0,lit).forEach(i=>paint(tiles[i],tiles[i].l));tops(n);
+  const over=n>=TOTAL;
+  $('#what').textContent=over?'books, on one shelf.':'books so far';
+  $('#now').textContent=over?'Every colour is a letter. That’s your library, A to Z.':seen[Math.max(0,n-1)].t;
+  $('#wait').textContent=over?'':'No need to wait.';
+}
+// The real scan is over in a blink, so this is only as long as it takes to see it happen.
+function read(){
+  cancelAnimationFrame(timer);blank();
+  if(calm){at(TOTAL);sortTiles(true);return}
+  const t0=performance.now(),D=1800;at(0);let last=0;
+  const step=t=>{const k=Math.min(1,(t-t0)/D),e=k*k*(3-2*k);
+    if(k===1){at(TOTAL);timer=setTimeout(()=>sortTiles(),450);return}
+    if(t-last>70){last=t;at(Math.floor(e*TOTAL))}timer=requestAnimationFrame(step)};
+  timer=requestAnimationFrame(step);
+}
+
+// ---- pages ----
+let page='',shelf='Library';
+function go(p){
+  app.classList.toggle('done',p==='library');
+  $$('.pg-').forEach(e=>e.classList.toggle('on',e.dataset.p===p));
+  if(p==='start'||p==='empty'||p==='gone'){cancelAnimationFrame(timer);clearTimeout(timer);blank();count=0}
+  else if(p!=='read'&&!count){at(TOTAL);sortTiles(true)}
+  if(p==='read'&&page!=='light')read();
+  if(p==='name'){plate();setTimeout(()=>$('#who').focus(),calm?0:220)}
+  if(p==='library')library();
+  $('#where').textContent=p==='library'&&$('#who').value.trim()?$('#who').value.trim()+'’s library':'';
+  page=p;
+}
+const FOUND=[['Library','Google Drive','1,583 books'],['Calibre Library','Documents','212 books'],['Downloads','This PC','38 books']];
+function found(on){$('#found').innerHTML=on?`<p class="lbl">Found on this PC</p>`+FOUND.map(f=>`<button class="src" data-pick="${f[0]}"><span><strong>${f[0]}</strong><em>${f[1]}</em></span><u>${f[2]}</u></button>`).join(''):''}
+function plate(){const d=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});$('#plate').textContent=`${commas(TOTAL)} books. Begun ${d}.`}
+function light(t){app.dataset.t=t;$('#lights').innerHTML=THEMES.map(([k,n,b,f])=>`<button role="radio" aria-checked="${k===t}" data-t="${k}"><span class="sheet" style="background:${b};color:${f}">Aa</span><span class="nm">${n}</span></button>`).join('')}
+function library(){
+  const who=$('#who').value.trim(),three=[...LIB].filter(b=>!b.broken&&b.f!=='Computer Science').sort((a,b)=>hash(a.t)-hash(b.t)).filter((b,i,a)=>a.findIndex(x=>x.l===b.l)===i).slice(0,3);
+  const c={};LIB.forEach(b=>c[b.f]=(c[b.f]||0)+1);
+  $('#side2').innerHTML=`<div>All books<u>${commas(TOTAL)}</u></div><p>Folders</p>`+Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([f,n])=>`<div>${esc(f)}<u>${commas(n)}</u></div>`).join('');
+  $('#lib').innerHTML=`<div id="first"><div class="t"><h2>${who?`Where to first, ${esc(who)}?`:'Where to first?'}</h2><p class="say">Open anything. flyleaf keeps your place, and next time this is where you’ll pick it up.</p><p class="say" style="font-size:13px;margin-top:20px">Press <kbd>?</kbd> inside a book for the keys.</p></div><div class="three">${three.map(b=>`<button aria-label="${esc(b.t)}">${cover(b,148,{now:true}).replace(/<span class="pg">.*?<\/u><\/span>/,'')}</button>`).join('')}</div></div>
+  <div class="bar2"><h1>All books</h1><span>${commas(TOTAL)} books</span></div>
+  <div id="wall">${[...LIB].filter(b=>!b.broken).sort((a,b)=>sortKey(a.t).localeCompare(sortKey(b.t))).filter(b=>b.l!=='#').slice(0,40).map(b=>`<div>${cover(b,148,{now:true}).replace(/<span class="pg">.*?<\/u><\/span>/,'')}</div>`).join('')}</div>`;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.pick){shelf=b.dataset.pick;page='';go('read')}else if(b.dataset.go)go(b.dataset.go);else if(b.dataset.t)light(b.dataset.t);
+});
+$('#who').addEventListener('input',e=>$('#opt').style.visibility=e.target.value?'hidden':'visible');
+document.addEventListener('keydown',e=>{
+  const on=$('.pg-.on');if(!on)return;
+  if(e.key==='Enter'&&e.target.tagName!=='BUTTON'&&e.target.tagName!=='SELECT')on.querySelector('.btn')?.click();
+  if(e.key==='Escape')on.querySelector('.back')?.click();
+  if(page==='light'&&/^Arrow(Left|Right)$/.test(e.key)){const i=THEMES.findIndex(t=>t[0]===app.dataset.t);light(THEMES[(i+(e.key==='ArrowRight'?1:2))%3][0]);$('#lights [aria-checked=true]').focus()}
+});
+for(const ev of ['dragover','dragleave','drop'])document.addEventListener(ev,e=>{e.preventDefault();$('#end').classList.toggle('drop',ev==='dragover'&&page==='start');if(ev==='drop'&&page==='start')go('read')});
+const jump=s=>{found(s!=='bare');page='';if(s==='start'||s==='bare')count=0;go(s==='bare'?'start':s)};
+$('#jump').addEventListener('change',e=>{jump(e.target.value);e.target.blur()});
+addEventListener('resize',()=>{if(page==='library')return;lay();if(count){at(count);if(count>=TOTAL)sortTiles(true)}});
+// Starts in whatever light Windows is already using.
+light(q.get('t')||(matchMedia('(prefers-color-scheme: dark)').matches?'night':'day'));
+lay();if(q.get('who'))$('#who').value=q.get('who');jump(q.get('s')||'start');
+if(q.get('n')){cancelAnimationFrame(timer);blank();at(+q.get('n'))}
+}
+</script>
+</body>
+</html>

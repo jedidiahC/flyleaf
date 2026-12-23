@@ -2,7 +2,7 @@
 use anyhow::{Context as _, Result, anyhow};
 use pdfium_render::prelude::*;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::mpsc::{Sender, channel},
 };
@@ -43,7 +43,21 @@ impl PdfEngine {
                 let pdfium: Result<&'static Pdfium> = bind().map(|p| &*Box::leak(Box::new(p)));
                 let mut open: HashMap<u64, PdfDocument<'static>> = HashMap::new();
                 let ready = || pdfium.as_ref().map_err(|e| anyhow!("{e:#}")).copied();
-                while let Ok(job) = rx.recv() {
+                // Covers come in by the dozen. Pages of the book you're reading go ahead of them.
+                let mut covers = VecDeque::new();
+                loop {
+                    let next = if covers.is_empty() { rx.recv().ok() } else { rx.try_recv().ok() };
+                    let job = match next {
+                        Some(job @ Job::Cover { .. }) => {
+                            covers.push_back(job);
+                            continue;
+                        }
+                        Some(job) => job,
+                        None => match covers.pop_front() {
+                            Some(job) => job,
+                            None => break,
+                        },
+                    };
                     match job {
                         Job::Open { doc: id, bytes, reply } => {
                             let result = ready().and_then(|p| {
@@ -101,8 +115,11 @@ impl PdfEngine {
     pub async fn text(&self, doc: u64, index: usize) -> Result<String> {
         self.ask(|reply| Job::Text { doc, index, reply }).await
     }
-    pub async fn cover(&self, bytes: Vec<u8>, width: u32) -> Result<Bitmap> {
-        self.ask(|reply| Job::Cover { bytes, width, reply }).await
+    /// Waits for the answer, so not for the window's own thread.
+    pub fn cover(&self, bytes: Vec<u8>, width: u32) -> Result<Bitmap> {
+        let (reply, rx) = async_channel::bounded(1);
+        self.0.send(Job::Cover { bytes, width, reply }).map_err(|_| anyhow!("pdf engine stopped"))?;
+        rx.recv_blocking().context("pdf engine stopped")?
     }
     pub fn close(&self, doc: u64) {
         let _ = self.0.send(Job::Close { doc });

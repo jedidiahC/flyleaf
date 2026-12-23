@@ -9,21 +9,21 @@ use gpui::{
 use std::sync::Arc;
 
 /// Mulberry32 and FNV-1a, so covers match the prototype exactly.
-struct Rng(u32);
+pub struct Rng(pub u32);
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x6D2B_79F5);
         let a = self.0;
         let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
         t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
         ((t ^ (t >> 14)) as f64 / 4_294_967_296.0) as f32
     }
-    fn pick(&mut self, n: usize) -> usize {
+    pub fn pick(&mut self, n: usize) -> usize {
         (self.next() * n as f32) as usize
     }
 }
 
-fn hash(s: &str) -> u32 {
+pub fn hash(s: &str) -> u32 {
     s.chars().fold(2_166_136_261, |h, c| (h ^ c as u32).wrapping_mul(16_777_619))
 }
 

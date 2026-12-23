@@ -39,6 +39,7 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    centred: bool,
 }
 
 impl TextInput {
@@ -53,7 +54,13 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            centred: false,
         }
+    }
+
+    pub fn centred(mut self) -> Self {
+        self.centred = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -478,6 +485,8 @@ struct TextElement {
 }
 
 struct PrepaintState {
+    /// Where the text starts, once centred.
+    bounds: Bounds<Pixels>,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -517,7 +526,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let mut bounds = bounds;
         let input = self.input.read(cx);
+        let centred = input.centred;
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
@@ -569,6 +580,10 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
+        if centred {
+            let room = bounds.size.width - line.width();
+            bounds.origin.x += (room / 2.).max(px(0.));
+        }
         let cursor_pos = line.x_for_index(cursor);
         let (selection, cursor) = if selected_range.is_empty() {
             (
@@ -600,6 +615,7 @@ impl Element for TextElement {
             )
         };
         PrepaintState {
+            bounds,
             line: Some(line),
             cursor,
             selection,
@@ -610,12 +626,13 @@ impl Element for TextElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let bounds = prepaint.bounds;
         let focus_handle = self.input.read(cx).focus_handle.clone();
         window.handle_input(
             &focus_handle,

@@ -2,6 +2,7 @@
 use crate::{
     control,
     epub::{self, EpubBook},
+    fetch::{self, Fetchers},
     gallery::Galleries,
     input::TextInput,
     library::{self, Book, Format, Progress, State},
@@ -12,11 +13,12 @@ use crate::{
     theme::{Mode, Theme, Tint},
     tabs::Tab,
     timeline::Nav,
+    welcome::{self, Welcome},
 };
 use anyhow::{Result, anyhow};
 use gpui::{
     AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment,
-    ListState, PathPromptOptions, RenderImage, Rgba, SharedString, Stateful, Subscription, Window,
+    ListState, RenderImage, Rgba, SharedString, Stateful, Subscription, Window,
     WindowControlArea, div, prelude::*, px, relative,
 };
 use std::{
@@ -34,10 +36,12 @@ use std::{
 const COVER_WIDTH: u32 = 400;
 /// Decoded covers kept in memory (roughly 1 MB each).
 const COVERS_KEPT: usize = 220;
-/// Drive copes well with a few reads at once, badly with fifty.
-const COVER_JOBS: usize = 4;
+/// Saved covers decoded at once. They take under a millisecond.
+const COVER_LOOKS: usize = 8;
+/// Covers waiting their turn. Any more have scrolled past.
+const COVERS_WAITING: usize = 60;
 /// Don't pull a huge file off Drive just to decorate a shelf.
-const COVER_MAX_BYTES: u64 = 80 << 20;
+pub const COVER_MAX_BYTES: u64 = 80 << 20;
 
 pub enum CoverState {
     Queued,
@@ -77,8 +81,12 @@ pub struct Flyleaf {
     pub covers: HashMap<String, CoverState>,
     /// Titles learned from inside EPUBs, applied the next time the shelf is sorted.
     names: HashMap<String, epub::Names>,
+    /// Covers to look for on this PC, then the ones that have to come out of the book itself.
     cover_queue: Vec<Book>,
-    cover_running: usize,
+    cover_looking: usize,
+    fetch_queue: Vec<Book>,
+    cover_fetching: usize,
+    fetchers: Fetchers,
     tick: u64,
     pub notice: Option<SharedString>,
     pub hovered: Option<usize>,
@@ -97,6 +105,10 @@ pub struct Flyleaf {
     pub shelf_g: bool,
     pub engine: PdfEngine,
     pub focus: FocusHandle,
+    /// The first run, until you have a library.
+    pub welcome: Option<Welcome>,
+    /// What to suggest until a book has been opened.
+    pub first: Vec<Book>,
     open_on_start: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -119,6 +131,12 @@ impl Flyleaf {
         }
         if state.font_size < 14. {
             state.font_size = 20.;
+        }
+        if state.theme.is_empty() {
+            // Start in whatever light Windows is already using.
+            use gpui::WindowAppearance::{Dark, VibrantDark};
+            let dark = matches!(window.appearance(), Dark | VibrantDark);
+            state.theme = if dark { Mode::Night } else { Mode::Day }.name().into();
         }
         let theme = Theme::of(Mode::from_name(&state.theme));
         let search = cx.new(|cx| TextInput::new("Search", cx));
@@ -152,7 +170,10 @@ impl Flyleaf {
             covers: HashMap::new(),
             names: library::load("names.json").unwrap_or_default(),
             cover_queue: Vec::new(),
-            cover_running: 0,
+            cover_looking: 0,
+            fetch_queue: Vec::new(),
+            cover_fetching: 0,
+            fetchers: Fetchers::start(),
             tick: 0,
             notice: None,
             hovered: None,
@@ -168,9 +189,14 @@ impl Flyleaf {
             shelf_g: false,
             engine: PdfEngine::start(),
             focus,
+            welcome: None,
+            first: Vec::new(),
             open_on_start: open,
             _subs: subs,
         };
+        if this.state.root.is_none() {
+            this.welcome = Some(Welcome::new(cx));
+        }
         // Last known shelf first, so the window is never empty while Drive wakes up.
         if let Some((root, books)) = library::load::<(PathBuf, Vec<Book>)>("shelf.json")
             && Some(&root) == this.state.root.as_ref()
@@ -226,7 +252,7 @@ impl Flyleaf {
         }
     }
 
-    fn set_books(&mut self, mut books: Vec<Book>, cx: &mut Context<Self>) {
+    pub fn set_books(&mut self, mut books: Vec<Book>, cx: &mut Context<Self>) {
         // Read again each time, so refreshing the shelf picks up changes.
         let shelves: library::Shelves = library::load("shelves.json").unwrap_or_default();
         let root = self.state.root.clone().unwrap_or_default();
@@ -247,6 +273,7 @@ impl Flyleaf {
             }
             self.folder = parent(&f);
         }
+        self.first = if self.state.progress.is_empty() { welcome::first_books(&books) } else { Vec::new() };
         self.books = books;
         self.refilter(cx);
         self.resolve_gallery();
@@ -335,47 +362,73 @@ impl Flyleaf {
                 self.covers.insert(key, CoverState::Queued);
                 self.cover_queue.push(book.clone());
                 // Whatever scrolled past long ago can ask again if it comes back.
-                while self.cover_queue.len() > 60 {
-                    let old = self.cover_queue.remove(0);
-                    self.covers.remove(&old.key());
-                }
+                forget_oldest(&mut self.cover_queue, &mut self.covers);
                 cx.defer_in_view();
                 None
             }
         }
     }
 
+    /// Newest request first in both queues: that's what's on screen now.
     pub fn pump_covers(&mut self, cx: &mut Context<Self>) {
-        while self.cover_running < COVER_JOBS {
-            // Newest request first: that's what's on screen now.
-            let Some(book) = self.cover_queue.pop() else { return };
-            self.cover_running += 1;
-            let engine = self.engine.clone();
+        while self.cover_looking < COVER_LOOKS
+            && let Some(book) = self.cover_queue.pop()
+        {
+            self.cover_looking += 1;
             let key = book.key();
-            let job = cx.background_executor().spawn(async move { load_cover(&book, &engine).await });
+            let look = cx.background_executor().spawn(async move { saved_cover(&key) });
             cx.spawn(async move |this, cx| {
-                let result = job.await;
+                let saved = look.await;
                 this.update(cx, |this, cx| {
-                    this.cover_running -= 1;
-                    let state = match result {
-                        Ok((image, names)) => {
-                            this.learn(&key, names);
-                            image.map_or(CoverState::None, |i| CoverState::Ready(i, this.tick))
+                    this.cover_looking -= 1;
+                    match saved {
+                        Some(image) => this.cover_done(&book.key(), Ok((Some(image), None)), cx),
+                        None => {
+                            this.fetch_queue.push(book);
+                            forget_oldest(&mut this.fetch_queue, &mut this.covers);
+                            this.pump_covers(cx);
                         }
-                        Err(e) => {
-                            eprintln!("cover: {e:#}");
-                            CoverState::None
-                        }
-                    };
-                    this.covers.insert(key, state);
-                    this.trim_covers(cx);
-                    this.pump_covers(cx);
-                    cx.notify();
+                    }
                 })
                 .ok();
             })
             .detach();
         }
+        while self.cover_fetching < fetch::AT_ONCE
+            && let Some(book) = self.fetch_queue.pop()
+        {
+            self.cover_fetching += 1;
+            let engine = self.engine.clone();
+            let key = book.key();
+            let size = if book.size > COVER_MAX_BYTES { 0 } else { book.size };
+            let job = self.fetchers.run(size, move || fetch_cover(&book, &engine));
+            cx.spawn(async move |this, cx| {
+                let result = job.recv().await.unwrap_or_else(|_| Err(anyhow!("this book broke the cover maker")));
+                this.update(cx, |this, cx| {
+                    this.cover_fetching -= 1;
+                    this.cover_done(&key, result, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    fn cover_done(&mut self, key: &str, result: Result<Art>, cx: &mut Context<Self>) {
+        let state = match result {
+            Ok((image, names)) => {
+                self.learn(key, names);
+                image.map_or(CoverState::None, |i| CoverState::Ready(i, self.tick))
+            }
+            Err(e) => {
+                eprintln!("cover: {e:#}");
+                CoverState::None
+            }
+        };
+        self.covers.insert(key.to_string(), state);
+        self.trim_covers(cx);
+        self.pump_covers(cx);
+        cx.notify();
     }
 
     fn trim_covers(&mut self, cx: &mut Context<Self>) {
@@ -572,26 +625,6 @@ impl Flyleaf {
         cx.notify();
     }
 
-    pub fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Use this folder".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            this.update(cx, |this, cx| {
-                this.state.root = paths.into_iter().next();
-                this.save_state();
-                this.set_books(Vec::new(), cx);
-                this.rescan(cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     // ---- keys ----
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -611,6 +644,7 @@ impl Flyleaf {
             return;
         }
         let handled = match &self.screen {
+            Screen::Library if self.welcome.is_some() => self.welcome_key(&k.key, window, cx),
             Screen::Library => self.library_key(&k.key, m.control, m.shift, typing, window, cx),
             Screen::Pdf(_) => self.reader_key(e, window, cx) || self.pdf_key(&k.key, m.shift, window, cx),
             Screen::Epub(_) => self.reader_key(e, window, cx) || self.epub_key(&k.key, m.shift, window, cx),
@@ -686,6 +720,9 @@ impl Flyleaf {
             .bg(bg)
             .text_color(ink)
             .child(home)
+            .when(shelf && self.welcome.is_none() && self.tabs.is_empty() && !self.state.name.is_empty(), |d| {
+                d.child(div().max_w(px(420.)).truncate().text_color(t.ink2).child(format!("{}\u{2019}s library", self.state.name)))
+            })
             .child(tabs)
             .child(div().flex_1().min_w(px(48.)).h_full().window_control_area(WindowControlArea::Drag))
             .child(button("min", "\u{E921}", WindowControlArea::Min, hover))
@@ -879,21 +916,32 @@ fn read_file(path: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<Vec<u
 
 type Art = (Option<Arc<RenderImage>>, Option<epub::Names>);
 
-async fn load_cover(book: &Book, engine: &PdfEngine) -> Result<Art> {
-    let dir = library::data_dir().join("covers");
-    let cached = dir.join(format!("{}.jpg", book.key()));
-    if let Ok(bytes) = fs::read(&cached)
-        && let Ok(image) = image::load_from_memory(&bytes)
-    {
-        return Ok((pixels::to_render(pixels::from_image(image)), None));
+/// Whatever scrolled past long ago can ask again if it comes back.
+fn forget_oldest(queue: &mut Vec<Book>, covers: &mut HashMap<String, CoverState>) {
+    let extra = queue.len().saturating_sub(COVERS_WAITING);
+    for old in queue.drain(..extra) {
+        covers.remove(&old.key());
     }
+}
+
+fn cover_file(key: &str) -> PathBuf {
+    library::data_dir().join("covers").join(format!("{key}.jpg"))
+}
+
+fn saved_cover(key: &str) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory(&fs::read(cover_file(key)).ok()?).ok()?;
+    pixels::to_render(pixels::from_image(image))
+}
+
+/// Read the whole book for its cover, and keep a copy. Runs on a fetch thread, so it may block.
+fn fetch_cover(book: &Book, engine: &PdfEngine) -> Result<Art> {
     if book.size > COVER_MAX_BYTES {
         return Ok((None, None));
     }
     let mut names = None;
     let bytes = fs::read(&book.path)?;
     let bitmap = match book.format {
-        Format::Pdf => engine.cover(bytes, COVER_WIDTH).await?,
+        Format::Pdf => engine.cover(bytes, COVER_WIDTH)?,
         Format::Epub => {
             let (art, found) = epub::cover(bytes)?;
             names = found;
@@ -902,10 +950,11 @@ async fn load_cover(book: &Book, engine: &PdfEngine) -> Result<Art> {
             pixels::from_image(image.thumbnail(COVER_WIDTH, COVER_WIDTH * 2))
         }
     };
-    fs::create_dir_all(&dir)?;
+    let file = cover_file(&book.key());
+    fs::create_dir_all(file.parent().unwrap())?;
     let rgb: Vec<u8> = bitmap.bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
     if let Some(jpg) = image::RgbImage::from_raw(bitmap.width, bitmap.height, rgb) {
-        jpg.save(&cached)?;
+        jpg.save(file)?;
     }
     Ok((pixels::to_render(bitmap), names))
 }

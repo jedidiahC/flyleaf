@@ -3,7 +3,9 @@ mod app;
 mod control;
 mod cover;
 mod data_dir;
+mod endpaper;
 mod epub;
+mod fetch;
 mod gallery;
 mod input;
 mod library;
@@ -13,9 +15,11 @@ mod pixels;
 mod read_epub;
 mod read_pdf;
 mod shelf;
+mod system;
 mod tabs;
 mod theme;
 mod timeline;
+mod welcome;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use std::{borrow::Cow, path::PathBuf};
@@ -53,6 +57,7 @@ fn main() {
             eprintln!("fonts: {e:#}");
         }
         input::bind_keys(cx);
+        cx.set_reduce_motion(system::wants_stillness());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

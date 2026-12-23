@@ -6,6 +6,10 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +178,8 @@ pub struct State {
     /// Books open in tabs, and the one last read.
     pub tabs: Vec<String>,
     pub last_tab: Option<String>,
+    /// Whose library it is, if they said.
+    pub name: String,
     /// Folders unfolded in the sidebar.
     pub open_folders: BTreeSet<String>,
 }
@@ -192,40 +198,84 @@ pub fn save<T: Serialize>(name: &str, value: &T) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Folders read at once. Drive answers slowly but doesn't mind being asked several things.
+const SCANNERS: usize = 16;
+
 /// Walk the root using names and sizes only. Never opens a file, so Drive downloads nothing.
 pub fn scan(root: &Path) -> std::io::Result<Vec<Book>> {
-    let mut books = Vec::new();
+    scan_with(root, &|_| true)
+}
+
+/// Scan, handing over each folder's books as they're found. Stops early once `keep_going` says no.
+pub fn scan_with(root: &Path, keep_going: &(dyn Fn(&[Book]) -> bool + Sync)) -> std::io::Result<Vec<Book>> {
     // An unreadable root is an error; an unreadable subfolder is just skipped.
     fs::read_dir(root)?;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
-            let path = entry.path();
-            if kind.is_dir() {
-                if !entry.file_name().to_string_lossy().starts_with('.') {
-                    stack.push(path);
-                }
-                continue;
+    // Folders waiting to be read, and how many are waiting or being read. None left means done.
+    let todo = Mutex::new((vec![root.to_path_buf()], 1usize));
+    let more = Condvar::new();
+    let stopped = AtomicBool::new(false);
+    let scanner = || {
+        let mut books = Vec::new();
+        loop {
+            let mut guard = more.wait_while(todo.lock().unwrap(), |(dirs, left)| dirs.is_empty() && *left > 0).unwrap();
+            let Some(dir) = guard.0.pop() else { return books };
+            drop(guard);
+            let had = books.len();
+            let mut inside = scan_folder(&dir, &mut books);
+            if stopped.load(Relaxed) || !keep_going(&books[had..]) {
+                stopped.store(true, Relaxed);
+                inside.clear();
             }
-            let format = match path.extension().and_then(|e| e.to_str()) {
-                Some(e) if e.eq_ignore_ascii_case("pdf") => Format::Pdf,
-                Some(e) if e.eq_ignore_ascii_case("epub") => Format::Epub,
-                _ => continue,
-            };
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let (title, author) = clean_name(&stem);
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            books.push(Book { path, title, author, folder: String::new(), format, size });
+            let mut guard = todo.lock().unwrap();
+            guard.1 += inside.len();
+            guard.1 -= 1;
+            guard.0.extend(inside);
+            if stopped.load(Relaxed) {
+                guard.1 -= guard.0.len();
+                guard.0.clear();
+            }
+            more.notify_all();
         }
+    };
+    let mut books: Vec<Book> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..SCANNERS).map(|_| s.spawn(scanner)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    if stopped.load(Relaxed) {
+        return Err(std::io::ErrorKind::Interrupted.into());
     }
     sort(&mut books);
     Ok(books)
 }
 
+/// Add the books in one folder and return the folders inside it.
+fn scan_folder(dir: &Path, books: &mut Vec<Book>) -> Vec<PathBuf> {
+    let mut inside = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else { return inside };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        let path = entry.path();
+        if kind.is_dir() {
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                inside.push(path);
+            }
+            continue;
+        }
+        let format = match path.extension().and_then(|e| e.to_str()) {
+            Some(e) if e.eq_ignore_ascii_case("pdf") => Format::Pdf,
+            Some(e) if e.eq_ignore_ascii_case("epub") => Format::Epub,
+            _ => continue,
+        };
+        let (title, author) = clean_name(&path.file_stem().unwrap_or_default().to_string_lossy());
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        books.push(Book { path, title, author, folder: String::new(), format, size });
+    }
+    inside
+}
+
+/// By title. The path settles ties, so copies don't swap places from one scan to the next.
 pub fn sort(books: &mut [Book]) {
-    books.sort_by_cached_key(|b| (b.letter(), b.sort_title().to_lowercase()));
+    books.sort_by_cached_key(|b| (b.letter(), b.sort_title().to_lowercase(), b.path.clone()));
 }
 
 /// Turn a filename into something you'd print on a spine.
@@ -269,6 +319,69 @@ mod tests {
             format: Format::Pdf,
             size: 0,
         }
+    }
+
+    #[test]
+    fn scanning() {
+        let root = std::env::temp_dir().join(format!("flyleaf-scan-{}", std::process::id()));
+        for i in 0..60 {
+            let dir = root.join(format!("{}/{}/deep", i % 7, i));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("Book {i}.PDF")), "x").unwrap();
+            fs::write(dir.join("Same.epub"), "").unwrap();
+            fs::write(dir.join("notes.txt"), "").unwrap();
+        }
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        fs::write(root.join(".hidden/no.pdf"), "").unwrap();
+        fs::write(root.join("loose.pdf"), "xyz").unwrap();
+        let books = scan(&root).unwrap();
+        let again = scan(&root).unwrap();
+        let handed = Mutex::new(0);
+        scan_with(&root, &|b| {
+            *handed.lock().unwrap() += b.len();
+            true
+        })
+        .unwrap();
+        assert_eq!(handed.into_inner().unwrap(), 121);
+        assert!(scan_with(&root, &|b| b.is_empty()).is_err());
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(books.len(), 121);
+        assert!(books.iter().any(|b| b.title == "loose" && b.size == 3));
+        assert!(books.iter().map(|b| &b.path).eq(again.iter().map(|b| &b.path)));
+        assert!(scan(&root).is_err());
+    }
+
+    /// `cargo test --release huge -- --ignored --nocapture`, with FLYLEAF_SCAN to time a real folder.
+    #[test]
+    #[ignore]
+    fn huge() {
+        let time = |what: &str, t: std::time::Instant| println!("{what}: {:.1?}", t.elapsed());
+        if let Some(root) = std::env::var_os("FLYLEAF_SCAN") {
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                let n = scan(Path::new(&root)).unwrap().len();
+                time(&format!("scan, {n} books"), t);
+            }
+        }
+        let mut books: Vec<_> = (0..100_000u64)
+            .map(|i| Book {
+                title: format!("The {:x} Book", i.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                path: format!("lib/{}/{}/{i}.pdf", i % 40, i % 900).into(),
+                ..book("")
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        for b in &mut books {
+            b.folder = Shelves::default().folder(Path::new("lib"), &b.path);
+            std::hint::black_box(b.key());
+        }
+        time("shelve 100,000", t);
+        let t = std::time::Instant::now();
+        sort(&mut books);
+        time("sort 100,000", t);
+        let t = std::time::Instant::now();
+        folders(&books);
+        time("folders 100,000", t);
     }
 
     #[test]

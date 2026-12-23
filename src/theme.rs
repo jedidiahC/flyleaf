@@ -127,7 +127,7 @@ pub fn bar(letter: usize, mode: Mode) -> Rgba {
     rgb(PALETTE[letter][if mode == Mode::Night { 2 } else { 0 }])
 }
 
-fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let m = |a: f32, b: f32| a * (1. - t) + b * t;
     Rgba { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: 1. }
 }

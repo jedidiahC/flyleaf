@@ -2,6 +2,7 @@
 //! so it fills up as a library is read, then settles into A to Z.
 use crate::{
     cover::{Rng, hash},
+    motion::ease,
     theme::{Theme, Tint, mix},
 };
 use gpui::{Bounds, PathBuilder, Pixels, Point, Rgba, Window, fill, point, px, size};
@@ -28,12 +29,6 @@ pub struct Endpaper {
     pub lit: Vec<(f32, usize)>,
     /// When it started sorting itself, and every book's letter in shelf order.
     pub sorted: Option<(f32, Vec<usize>)>,
-}
-
-/// Slow at both ends, quick between. Close to the prototype's curve.
-pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    1. - (1. - t).powi(3)
 }
 
 pub fn tile_count(width: f32, height: f32) -> usize {

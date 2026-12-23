@@ -3,11 +3,12 @@ use crate::{
     app::{Flyleaf, icon_button, parent},
     cover::cover,
     library::{Book, Format, is_below},
+    motion::{Arrive, along, glide, tip, within},
     theme::{Mode, Tint, alpha, bar},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListOffset, ListState, Rgba,
-    SharedString, Window, div, list, prelude::*, px, rgb,
+    AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListOffset, ListState, Rgba,
+    SharedString, Window, div, list, prelude::*, px, relative, rgb,
 };
 
 const SIDEBAR: f32 = 232.;
@@ -224,6 +225,13 @@ impl Flyleaf {
                 Some(leaf) => leaf.to_string().into(),
             };
             let (to, fold) = (name.clone(), name.clone());
+            let slide = match &self.unfolded {
+                Some((f, at)) if is_below(name, f) && within(*at, 160) && !cx.reduce_motion() => along(*at, 160),
+                _ => 1.,
+            };
+            if slide < 1. {
+                window.request_animation_frame();
+            }
             let arrow = div()
                 .id(("fold", i))
                 .flex()
@@ -246,6 +254,7 @@ impl Flyleaf {
             folders.push(
                 row(i + 1, on)
                     .pl(px(2. + 14. * depth as f32))
+                    .when(slide < 1., |d| d.h(px(32. * slide)).opacity(slide).overflow_hidden())
                     .when(holds, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(arrow)
                     .child(div().flex_1().min_w_0().truncate().child(label))
@@ -280,7 +289,8 @@ impl Flyleaf {
                 .rounded(px(6.))
                 .text_size(px(13.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(t.hover).font_weight(FontWeight::SEMIBOLD))
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(t.ink2).hover(|s| s.text_color(t.ink)))
                 .child(div().size(px(13.)).rounded_full().bg(swatch).border_1().border_color(t.ink3))
                 .child(name)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_mode(mode, cx)))
@@ -306,7 +316,21 @@ impl Flyleaf {
                     .child(label("Folders"))
                     .children(folders),
             )
-            .child(div().flex().flex_none().pt(px(8.)).border_t_1().border_color(t.line).children(modes))
+            .child(
+                div().flex_none().pt(px(8.)).border_t_1().border_color(t.line).child(
+                    div()
+                        .relative()
+                        .flex()
+                        .child(
+                            div().absolute().top_0().h_full().w(relative(1. / 3.)).rounded(px(6.)).bg(t.hover).with_spring(
+                                "mode",
+                                glide(Mode::ALL.iter().position(|m| m.0 == t.mode).unwrap_or(0) as f32),
+                                |d, i| d.left(relative(i / 3.)),
+                            ),
+                        )
+                        .children(modes),
+                ),
+            )
     }
 
     /// Continue reading, in the colour of the book you left.
@@ -317,7 +341,7 @@ impl Flyleaf {
         }
         let book = open.remove(0);
         let t = self.theme;
-        let tint = Tint::field(book.letter(), t.mode);
+        let tint = self.field(book.letter());
         let progress = self.progress(&book)?.clone();
         let real = self.cover_for(&book, cx);
         let outline = alpha(tint.ink, 0.32);
@@ -360,7 +384,7 @@ impl Flyleaf {
                     .flex_col()
                     .gap_2()
                     .cursor_pointer()
-                    .child(cover(&b, 92., real).shadow(t.cover_shadow()))
+                    .child(cover(&b, 92., real).shadow(t.cover_shadow()).hover(|s| s.shadow(t.cover_lift(1.))))
                     .child(div().text_size(px(13.)).child(format!("{pct}%")))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(b.clone(), cx)))
             })
@@ -418,6 +442,7 @@ impl Flyleaf {
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .cursor_pointer()
                                                 .hover(|s| s.opacity(0.88))
+                                                .active(|s| s.opacity(0.72))
                                                 .child("Continue")
                                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                     this.open(second.clone(), cx)
@@ -449,11 +474,11 @@ impl Flyleaf {
             .filter(|_| room)
             .enumerate()
             .map(|(i, b)| {
-                let real = self.cover_for(&b, cx);
+                let art = self.book_cover(&b, 148., cx);
                 div()
                     .id(("first", i))
                     .cursor_pointer()
-                    .child(cover(&b, 148., real).shadow(t.cover_shadow()))
+                    .child(art.shadow(t.cover_shadow()).hover(|s| s.shadow(t.cover_lift(1.))))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(b.clone(), cx)))
             })
             .collect();
@@ -543,6 +568,21 @@ impl Flyleaf {
         });
         let focused = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
         let searching = self.searching(cx);
+        const FORMATS: [f32; 3] = [44., 48., 54.];
+        let at = match self.format {
+            None => 0,
+            Some(Format::Pdf) => 1,
+            Some(Format::Epub) => 2,
+        };
+        // The switch slides to what you picked, and stretches to fit it.
+        let thumb = div()
+            .absolute()
+            .top(px(3.))
+            .h(px(30.))
+            .rounded(px(4.))
+            .bg(t.hover)
+            .with_spring("format-left", glide(FORMATS[..at].iter().sum()), |d, x| d.left(px(3. + x)))
+            .with_spring("format-width", glide(FORMATS[at]), |d, w| d.map_element(|d| d.w(px(w))));
         let formats = [("All", None), ("PDF", Some(Format::Pdf)), ("EPUB", Some(Format::Epub))];
         div()
             .w_full()
@@ -608,20 +648,22 @@ impl Flyleaf {
                     })),
             )
             .child(
-                div().flex().flex_none().p(px(3.)).rounded(px(6.)).bg(t.sunk).children(
+                div().relative().flex().flex_none().p(px(3.)).rounded(px(6.)).bg(t.sunk).child(thumb).children(
                     formats.into_iter().enumerate().map(|(i, (label, format))| {
                         let on = self.format == format;
                         div()
                             .id(("format", i))
-                            .px(px(10.))
+                            .w(px(FORMATS[i]))
                             .h(px(30.))
                             .flex()
                             .items_center()
+                            .justify_center()
                             .rounded(px(4.))
                             .text_size(px(13.))
                             .cursor_pointer()
                             .text_color(if on { t.ink } else { t.ink2 })
-                            .when(on, |d| d.bg(t.hover).font_weight(FontWeight::SEMIBOLD))
+                            .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .when(!on, |d| d.hover(|s| s.text_color(t.ink)))
                             .child(label)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.format = format;
@@ -632,7 +674,8 @@ impl Flyleaf {
             )
             .child(
                 icon_button("refresh", "\u{E72C}", t.ink2, t.hover)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
+                    .tooltip(tip("Look for new books", "", t))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
     }
 
@@ -644,7 +687,7 @@ impl Flyleaf {
         let cells: Vec<_> = (from..to)
             .map(|slot| {
                 let book = self.books[self.shown[slot]].clone();
-                let real = self.cover_for(&book, cx);
+                let art = self.book_cover(&book, w, cx);
                 let progress = self.progress(&book).map(|p| p.percent());
                 let format = if book.format == Format::Pdf { "PDF" } else { "EPUB" };
                 let on = self.cursor == Some(slot);
@@ -653,7 +696,6 @@ impl Flyleaf {
                     (None, Some(a)) => a.clone(),
                     (None, None) => format!("{format}, {}", size_label(book.size)),
                 };
-                let lift = t.cover_shadow();
                 div()
                     .id(("book", slot))
                     .w(px(w))
@@ -667,8 +709,7 @@ impl Flyleaf {
                         div()
                             .relative()
                             .rounded(px(2.))
-                            .shadow(lift)
-                            .child(cover(&book, w, real))
+                            .child(art)
                             .when(on, |d| {
                                 d.child(
                                     div()
@@ -681,7 +722,12 @@ impl Flyleaf {
                                         .border_3()
                                         .border_color(t.ink),
                                 )
-                            }),
+                            })
+                            .with_spring(
+                                ("lift", slot),
+                                glide(if self.hovered == Some(slot) { 1. } else { 0. }),
+                                move |d, k| d.shadow(t.cover_lift(k)),
+                            ),
                     )
                     .child(
                         div()
@@ -765,6 +811,7 @@ impl Flyleaf {
             .get((top * g.cols).min(self.shown.len().saturating_sub(1)))
             .map(|&i| self.books[i].letter());
         let (cols, row_h) = (g.cols, g.row());
+        let over = self.rail_hover;
         div()
             .absolute()
             .right_0()
@@ -785,14 +832,27 @@ impl Flyleaf {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap(px(6.))
                     .text_size(px(12.))
                     .line_height(px(12.))
-                    .text_color(if on { t.ink } else { t.ink3 })
+                    .text_color(if on || over == Some(l) { t.ink } else { t.ink3 })
                     .when(on, |d| d.font_weight(FontWeight::BOLD))
                     .when(first[l].is_none(), |d| d.opacity(0.35))
                     .child(label)
-                    .child(div().h_full().w(px(if on { 10. } else { 6. })).bg(color))
+                    // The bar grows into room that's always there, so its letter holds still.
+                    .child(div().h_full().w(px(10.)).flex().justify_end().child(div().h_full().bg(color).with_spring(
+                        ("bar", l),
+                        glide(if on || (over == Some(l) && first[l].is_some()) { 10. } else { 6. }),
+                        |d, w| d.w(px(w)),
+                    )))
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        if *over {
+                            this.rail_hover = Some(l);
+                        } else if this.rail_hover == Some(l) {
+                            this.rail_hover = None;
+                        }
+                        cx.notify();
+                    }))
                     .when_some(first[l], |d, slot| {
                         d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.scroll_to_row(slot / cols, row_h);
@@ -814,14 +874,16 @@ impl Flyleaf {
     fn status(&self) -> impl IntoElement {
         let t = self.theme;
         let looking = self.hovered.or(self.cursor).and_then(|s| self.shown.get(s)).map(|&i| &self.books[i]);
+        let said = self.said.as_ref().filter(|_| looking.is_none()).map(|s| s.0.clone());
         let left = match (looking, &self.notice) {
             (Some(b), _) => {
                 let file = b.path.file_name().unwrap_or_default().to_string_lossy();
                 format!("{}  \u{b7}  {file}", b.title).into()
             }
             (None, Some(notice)) => notice.clone(),
-            (None, None) => SharedString::from(count(self.books.len())),
+            (None, None) => said.clone().unwrap_or_else(|| count(self.books.len()).into()),
         };
+        let line = div().min_w_0().truncate().child(left);
         div()
             .flex_none()
             .h(px(32.))
@@ -832,7 +894,10 @@ impl Flyleaf {
             .border_color(t.line)
             .text_size(px(13.))
             .text_color(t.ink2)
-            .child(div().min_w_0().truncate().child(left))
+            .map(|d| match (said, &self.notice) {
+                (Some(said), None) => d.child(line.text_color(t.ink).arrive(said, 240)),
+                _ => d.child(line),
+            })
     }
 
     pub fn library_key(

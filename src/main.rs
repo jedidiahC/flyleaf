@@ -9,6 +9,7 @@ mod fetch;
 mod gallery;
 mod input;
 mod library;
+mod motion;
 mod palette;
 mod pdf;
 mod pixels;

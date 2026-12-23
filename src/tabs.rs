@@ -2,14 +2,15 @@
 use crate::{
     app::{Flyleaf, Screen},
     library::Book,
+    motion::ease,
     theme::{Tint, alpha},
     timeline::Nav,
 };
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, MouseButton, MouseDownEvent, Rgba, Window, div,
+    AnimationExt, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, MouseButton, MouseDownEvent, Rgba, Window, div,
     prelude::*, px,
 };
-use std::sync::atomic::Ordering::Relaxed;
+use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 pub struct Tab {
     /// Also names the document inside the PDF engine.
@@ -231,6 +232,12 @@ impl Flyleaf {
                     this.show_tab(i, cx);
                     window.focus(&this.focus, cx);
                 }))
+                // Opens out from its narrowest, and nudges the others along.
+                .with_animation(
+                    ("tab-in", tab.id as usize),
+                    gpui::Animation::new(Duration::from_millis(180)).with_easing(ease),
+                    |d, p| d.w(px(44. + 164. * p)),
+                )
         });
         div().min_w_0().flex().items_center().gap(px(4.)).ml(px(6.)).children(tabs)
     }

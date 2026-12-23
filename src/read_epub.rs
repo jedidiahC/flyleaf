@@ -3,8 +3,9 @@ use crate::{
     app::{Flyleaf, Screen, icon_button},
     cover::motif,
     epub::{Block, EpubBook, Kind},
+    motion::{VIEW, along, tip},
     pixels,
-    theme::{Tint, alpha},
+    theme::alpha,
     timeline::RAIL,
 };
 use gpui::{
@@ -15,6 +16,7 @@ use gpui::{
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 const COLUMN: f32 = 640.;
@@ -39,6 +41,11 @@ pub struct EpubReader {
     chars: usize,
     pictures: HashMap<String, Picture>,
     bars: bool,
+    /// When the bars last came or went, and when the pointer last wanted them.
+    turned: Instant,
+    wanted: Instant,
+    /// Something is already waiting to put the bars away.
+    waiting: bool,
 }
 
 fn letters(s: &str) -> String {
@@ -46,6 +53,13 @@ fn letters(s: &str) -> String {
 }
 
 impl EpubReader {
+    fn show_bars(&mut self, on: bool) {
+        if self.bars != on {
+            self.bars = on;
+            self.turned = Instant::now();
+        }
+    }
+
     pub fn new(book: EpubBook, at: usize) -> Self {
         let mut before = Vec::with_capacity(book.blocks.len());
         let mut chars = 0;
@@ -83,6 +97,9 @@ impl EpubReader {
             chars,
             pictures: HashMap::new(),
             bars: true,
+            turned: Instant::now(),
+            wanted: Instant::now(),
+            waiting: false,
         }
     }
 
@@ -115,6 +132,7 @@ impl EpubReader {
 
     /// Pictures still loading won't find their way back once another tab is in front.
     pub fn rest(&mut self) {
+        self.waiting = false;
         self.pictures.retain(|_, p| !matches!(p, Picture::Loading));
     }
 
@@ -173,7 +191,14 @@ impl Flyleaf {
         let share = r.share();
         let here = r.chapter();
         let chapter = here.map(|i| r.book.toc[i].label.clone()).unwrap_or_default();
-        let bars = r.bars || contents;
+        let wait = r.bars && !std::mem::replace(&mut r.waiting, r.bars);
+        let still = cx.reduce_motion();
+        let turning = if still { 1. } else { along(r.turned, VIEW) };
+        let shown = if contents { 1. } else if r.bars { turning } else { 1. - turning };
+        let bars = shown > 0.;
+        if turning < 1. {
+            window.request_animation_frame();
+        }
         let minutes = (r.chars as f32 * (1. - share) / 5.7 / 240.).ceil() as usize;
         let left = match minutes {
             0 => "Finished".to_string(),
@@ -189,6 +214,9 @@ impl Flyleaf {
             this.epub_key(k, false, w, cx);
             cx.notify();
         };
+        if wait {
+            self.put_bars_away(cx);
+        }
         let glass = alpha(t.bg, 0.96);
         div()
             .size_full()
@@ -199,17 +227,19 @@ impl Flyleaf {
                 let near = y < px(130.) || y > window.viewport_size().height - px(70.);
                 if let Some(r) = this.epub()
                     && near
-                    && !r.bars
                 {
-                    r.bars = true;
-                    cx.notify();
+                    r.wanted = Instant::now();
+                    if !r.bars {
+                        r.show_bars(true);
+                        cx.notify();
+                    }
                 }
             }))
             .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
                 if let Some(r) = this.epub()
                     && r.bars
                 {
-                    r.bars = false;
+                    r.show_bars(false);
                     cx.notify();
                 }
             }))
@@ -227,9 +257,11 @@ impl Flyleaf {
                         .items_center()
                         .gap_1()
                         .bg(glass)
+                        .opacity(shown)
                         .text_color(t.ink2)
                         .child(
                             icon_button("contents", "\u{E700}", t.ink2, t.hover)
+                                .tooltip(tip("Contents", "t", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
                                     let _ = w;
                                     this.nav.contents = !this.nav.contents;
@@ -239,14 +271,16 @@ impl Flyleaf {
                         .child(div().flex_1().min_w_0().truncate().text_center().child(chapter))
                         .child(
                             icon_button("smaller", "\u{E8E7}", t.ink2, t.hover)
+                                .tooltip(tip("Smaller text", "-", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| key(this, "-", w, cx))),
                         )
                         .child(
                             icon_button("larger", "\u{E8E8}", t.ink2, t.hover)
+                                .tooltip(tip("Larger text", "+", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| key(this, "+", w, cx))),
                         )
                         .child(
-                            icon_button("theme", "\u{E793}", t.ink2, t.hover).on_click(cx.listener(
+                            icon_button("theme", "\u{E793}", t.ink2, t.hover).tooltip(tip("Change the light", "c", t)).on_click(cx.listener(
                                 |this, _: &ClickEvent, _, cx| this.set_mode(this.theme.mode.next(), cx),
                             )),
                         ),
@@ -263,6 +297,7 @@ impl Flyleaf {
                         .items_center()
                         .justify_between()
                         .bg(glass)
+                        .opacity(shown)
                         .text_size(px(13.))
                         .text_color(t.ink3)
                         .child(format!("{:.0}%", share * 100.))
@@ -270,6 +305,36 @@ impl Flyleaf {
                 )
             })
             .into_any_element()
+    }
+
+    /// Hide the bars once the pointer has been still, or away, for a while.
+    fn put_bars_away(&mut self, cx: &mut Context<Self>) {
+        const IDLE: Duration = Duration::from_millis(2600);
+        let doc = self.doc();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(IDLE).await;
+                let again = this.update(cx, |this, cx| {
+                    let open = this.nav.contents;
+                    // Another tab has its own; `rest` lets this one start afresh.
+                    if this.doc() != doc {
+                        return false;
+                    }
+                    let Some(r) = this.epub() else { return false };
+                    if r.bars && (open || r.wanted.elapsed() < IDLE) {
+                        return true;
+                    }
+                    r.waiting = false;
+                    r.show_bars(false);
+                    cx.notify();
+                    false
+                });
+                if !again.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     fn epub_block(
@@ -281,7 +346,7 @@ impl Flyleaf {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.theme;
-        let letter = self.letter();
+        let tint = self.field(self.letter());
         let title = self.book.as_ref().map(|b| b.title.clone()).unwrap_or_default();
         let Some(r) = self.epub() else { return div().into_any_element() };
         let book = r.book.clone();
@@ -289,7 +354,6 @@ impl Flyleaf {
         let column = COLUMN.min(window.viewport_size().width.as_f32() - RAIL - 80.);
 
         let opener = r.openers.get(&ix).map(|label| {
-            let tint = Tint::field(letter, t.mode);
             div()
                 .relative()
                 .w_full()
@@ -469,7 +533,7 @@ impl Flyleaf {
             "space" | "pagedown" | "right" | "pageup" | "left" => {
                 let up = matches!(key, "pageup" | "left") || (key == "space" && shift);
                 r.list.scroll_by(px(if up { -page } else { page }));
-                r.bars = false;
+                r.show_bars(false);
             }
             "down" => r.list.scroll_by(px(80.)),
             "up" => r.list.scroll_by(px(-80.)),

@@ -6,23 +6,24 @@ use crate::{
     gallery::Galleries,
     input::TextInput,
     library::{self, Book, Format, Progress, State},
+    motion::{self, Arrive, along, tip, within},
     pdf::{Opened, PdfEngine},
     pixels,
     read_epub::EpubReader,
     read_pdf::PdfReader,
-    theme::{Mode, Theme, Tint},
+    theme::{Mode, Theme, Tint, mix},
     tabs::Tab,
     timeline::Nav,
     welcome::{self, Welcome},
 };
 use anyhow::{Result, anyhow};
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment,
+    AnimationExt, AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment,
     ListState, RenderImage, Rgba, SharedString, Stateful, Subscription, Window,
     WindowControlArea, div, prelude::*, px, relative,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -79,6 +80,8 @@ pub struct Flyleaf {
     pub screen: Screen,
     pub book: Option<Book>,
     pub covers: HashMap<String, CoverState>,
+    /// Covers that have only just arrived, and are still fading in.
+    fresh: HashMap<String, Instant>,
     /// Titles learned from inside EPUBs, applied the next time the shelf is sorted.
     names: HashMap<String, epub::Names>,
     /// Covers to look for on this PC, then the ones that have to come out of the book itself.
@@ -89,7 +92,17 @@ pub struct Flyleaf {
     fetchers: Fetchers,
     tick: u64,
     pub notice: Option<SharedString>,
+    /// Said in the status bar for a moment, then gone.
+    pub said: Option<(SharedString, Instant)>,
+    /// The folder that was just unfolded, so its rows can slide out.
+    pub unfolded: Option<(String, Instant)>,
+    /// The theme and title bar colours being left behind, while they change.
+    was_theme: Option<(Theme, Instant)>,
+    bar_now: Option<(Rgba, Rgba)>,
+    bar_was: Option<((Rgba, Rgba), Instant)>,
     pub hovered: Option<usize>,
+    /// The letter under the pointer on the A to Z rail.
+    pub rail_hover: Option<usize>,
     pub cursor: Option<usize>,
     pub grid: ListState,
     pub grid_shape: (usize, usize),
@@ -168,6 +181,7 @@ impl Flyleaf {
             screen: Screen::Library,
             book: None,
             covers: HashMap::new(),
+            fresh: HashMap::new(),
             names: library::load("names.json").unwrap_or_default(),
             cover_queue: Vec::new(),
             cover_looking: 0,
@@ -176,7 +190,13 @@ impl Flyleaf {
             fetchers: Fetchers::start(),
             tick: 0,
             notice: None,
+            said: None,
+            unfolded: None,
+            was_theme: None,
+            bar_now: None,
+            bar_was: None,
             hovered: None,
+            rail_hover: None,
             cursor: None,
             grid: ListState::new(0, ListAlignment::Top, px(600.)),
             grid_shape: (0, 0),
@@ -214,7 +234,34 @@ impl Flyleaf {
 
     // ---- shelf ----
 
+    /// Look again because someone asked, so say what came of it.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.said = None;
+        self.look_again(true, cx);
+    }
+
     pub fn rescan(&mut self, cx: &mut Context<Self>) {
+        self.look_again(false, cx);
+    }
+
+    fn say(&mut self, what: String, cx: &mut Context<Self>) {
+        const LONG: Duration = Duration::from_secs(4);
+        self.said = Some((what.into(), Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LONG).await;
+            this.update(cx, |this, cx| {
+                if this.said.as_ref().is_some_and(|s| s.1.elapsed() >= LONG) {
+                    this.said = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn look_again(&mut self, asked: bool, cx: &mut Context<Self>) {
         let Some(root) = self.state.root.clone() else { return };
         let at = root.clone();
         let scan = cx.background_executor().spawn(async move { library::scan(&at) });
@@ -224,6 +271,14 @@ impl Flyleaf {
                 match found {
                     Ok(books) => {
                         this.notice = None;
+                        if !this.books.is_empty() {
+                            let had: HashSet<&Path> = this.books.iter().map(|b| b.path.as_path()).collect();
+                            let new = books.iter().filter(|b| !had.contains(b.path.as_path())).count();
+                            let gone = (had.len() + new).saturating_sub(books.len());
+                            if let Some(news) = news(new, gone, asked) {
+                                this.say(news, cx);
+                            }
+                        }
                         if let Err(e) = library::save("shelf.json", &(root, &books)) {
                             eprintln!("saving shelf: {e:#}");
                         }
@@ -312,6 +367,7 @@ impl Flyleaf {
 
     pub fn fold(&mut self, folder: &str, open: bool, cx: &mut Context<Self>) {
         let changed = if open {
+            self.unfolded = Some((folder.to_string(), Instant::now()));
             self.state.open_folders.insert(folder.to_string())
         } else {
             self.state.open_folders.remove(folder)
@@ -369,6 +425,33 @@ impl Flyleaf {
         }
     }
 
+    /// The drawn cover, with the real one fading in over it when it turns up.
+    pub fn book_cover(&mut self, book: &Book, w: f32, cx: &mut Context<Self>) -> Div {
+        let real = self.cover_for(book, cx);
+        let key = book.key();
+        let fresh = real.is_some() && self.fresh.get(&key).is_some_and(|at| within(*at, motion::ART));
+        let top = crate::cover::cover(book, w, real);
+        if !fresh || cx.reduce_motion() {
+            return top;
+        }
+        let under = crate::cover::cover(book, w, None);
+        let fade = |ms| gpui::Animation::new(Duration::from_millis(ms)).with_easing(motion::ease);
+        div()
+            .relative()
+            .w(px(w))
+            .h(px(w * 1.5))
+            // Leaves later than the real one comes, so the shelf never shows through.
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .child(under)
+                    .with_animation(SharedString::from(format!("{key}-under")), fade(motion::ART), |d, p| d.opacity(1. - p * p)),
+            )
+            .child(div().absolute().bottom_0().left_0().child(top).arrive(SharedString::from(key), motion::ART))
+    }
+
     /// Newest request first in both queues: that's what's on screen now.
     pub fn pump_covers(&mut self, cx: &mut Context<Self>) {
         while self.cover_looking < COVER_LOOKS
@@ -418,6 +501,8 @@ impl Flyleaf {
         let state = match result {
             Ok((image, names)) => {
                 self.learn(key, names);
+                self.fresh.retain(|_, at| within(*at, motion::ART));
+                self.fresh.insert(key.to_string(), Instant::now());
                 image.map_or(CoverState::None, |i| CoverState::Ready(i, self.tick))
             }
             Err(e) => {
@@ -600,6 +685,9 @@ impl Flyleaf {
     }
 
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if mode != self.theme.mode {
+            self.was_theme = (!cx.reduce_motion()).then(|| (self.theme, Instant::now()));
+        }
         self.state.theme = mode.name().into();
         self.theme = Theme::of(mode);
         self.save_state();
@@ -662,16 +750,29 @@ impl Flyleaf {
 
     // ---- frame ----
 
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (bg, ink) = match &self.screen {
             Screen::Library | Screen::Asleep => (t.sunk, t.ink),
             Screen::Pdf(_) => (t.desk2, t.desk_ink),
             Screen::Epub(_) => (t.bg, t.ink2),
             Screen::Fetching(_) | Screen::Failed(_) => {
-                let tint = Tint::field(self.letter(), t.mode);
+                let tint = self.field(self.letter());
                 (tint.ground, tint.ink)
             }
+        };
+        // Each book colours the bar, so changing books blends rather than blinks.
+        if self.bar_now.is_some_and(|c| c != (bg, ink)) && self.was_theme.is_none() && !cx.reduce_motion() {
+            self.bar_was = self.bar_now.map(|c| (c, Instant::now()));
+        }
+        self.bar_now = Some((bg, ink));
+        let (bg, ink) = match self.bar_was {
+            Some((was, at)) if within(at, motion::LIGHT) => {
+                window.request_animation_frame();
+                let k = along(at, motion::LIGHT);
+                (mix(was.0, bg, k), mix(was.1, ink, k))
+            }
+            _ => (bg, ink),
         };
         let hover = Rgba { a: 0.12, ..ink };
         let button = |id: &'static str, icon: &'static str, area: WindowControlArea, hover: Rgba| {
@@ -699,17 +800,18 @@ impl Flyleaf {
             .flex()
             .items_center()
             .rounded(px(6.))
-            .occlude();
-        let home = if shelf {
-            home.text_size(px(15.)).font_weight(FontWeight::BOLD).child("flyleaf")
-        } else {
-            home.font_family("Segoe Fluent Icons")
-                .text_size(px(16.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child("\u{E8F1}")
-                .on_click(cx.listener(|this, _, window, cx| this.to_library(window, cx)))
-        };
+            .occlude()
+            .text_size(px(15.))
+            .font_weight(FontWeight::BOLD)
+            .child("flyleaf")
+            // The same word everywhere, so the tabs beside it never shift. In a book it's the way back.
+            .when(!shelf, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(Rgba { a: 0.2, ..hover }))
+                    .tooltip(tip("Back to the library", "Esc", t))
+                    .on_click(cx.listener(|this, _, window, cx| this.to_library(window, cx)))
+            });
         let tabs = self.tab_strip(ink, cx);
         div()
             .flex()
@@ -735,6 +837,15 @@ impl Flyleaf {
             .child(button("close", "\u{E8BB}", WindowControlArea::Close, gpui::rgb(0xC42B1C)))
     }
 
+    /// A book's colours for a large area, keeping step while the theme changes.
+    pub fn field(&self, letter: usize) -> Tint {
+        let to = Tint::field(letter, self.theme.mode);
+        match &self.was_theme {
+            Some((was, at)) => Tint::between(Tint::field(letter, was.mode), to, along(*at, motion::LIGHT)),
+            None => to,
+        }
+    }
+
     pub fn letter(&self) -> usize {
         self.book.as_ref().map_or(26, |b| b.letter())
     }
@@ -746,7 +857,7 @@ impl Flyleaf {
     /// Fetching and failure share a room: the book, on its own colour.
     fn waiting(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(book) = self.book.clone() else { return div().into_any_element() };
-        let tint = Tint::field(book.letter(), self.theme.mode);
+        let tint = self.field(book.letter());
         let real = self.cover_for(&book, cx);
         let button = |id: &'static str, label: &'static str| {
             div()
@@ -762,6 +873,7 @@ impl Flyleaf {
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.88))
+                .active(|s| s.opacity(0.72))
                 .child(label)
         };
         let body = match &self.screen {
@@ -829,6 +941,17 @@ impl Flyleaf {
 
 impl Render for Flyleaf {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Mid-change `theme` is a blend; its mode is always the one we're heading for.
+        let settled = Theme::of(self.theme.mode);
+        if let Some((was, at)) = self.was_theme {
+            if within(at, motion::LIGHT) {
+                window.request_animation_frame();
+                self.theme = Theme::between(&was, &settled, along(at, motion::LIGHT));
+            } else {
+                self.was_theme = None;
+                self.theme = settled;
+            }
+        }
         let t = self.theme;
         let bar = self.title_bar(window, cx);
         let reading = matches!(self.screen, Screen::Pdf(_) | Screen::Epub(_));
@@ -839,6 +962,12 @@ impl Render for Flyleaf {
             Screen::Pdf(_) => self.pdf_view(window, cx),
             Screen::Epub(_) => self.epub_view(window, cx),
         };
+        let view: SharedString = match (&self.screen, self.active.and_then(|i| self.tabs.get(i))) {
+            (Screen::Fetching(_), Some(tab)) => format!("fetching {}", tab.id).into(),
+            (Screen::Pdf(_) | Screen::Epub(_) | Screen::Failed(_), Some(tab)) => format!("tab {}", tab.id).into(),
+            _ => "library".into(),
+        };
+        let body = div().size_full().child(body).arrive(view, motion::VIEW);
         div()
             .id("flyleaf")
             .track_focus(&self.focus)
@@ -862,6 +991,17 @@ pub fn heading(text: &'static str) -> Div {
     div().text_size(px(32.)).line_height(px(36.)).font_weight(FontWeight::BOLD).child(text)
 }
 
+/// How many books came and went, if that's worth saying.
+fn news(new: usize, gone: usize, asked: bool) -> Option<String> {
+    use crate::shelf::count;
+    match (new, gone) {
+        (0, 0) => asked.then(|| "Nothing new. The shelf is up to date.".into()),
+        (n, 0) => Some(format!("{} new on the shelf", count(n))),
+        (0, g) => Some(format!("{} no longer in the folder", count(g))),
+        (n, g) => Some(format!("{} new on the shelf, {} gone", count(n), crate::shelf::commas(g))),
+    }
+}
+
 pub fn icon_button(id: &'static str, icon: &'static str, ink: Rgba, hover: Rgba) -> Stateful<Div> {
     div()
         .id(id)
@@ -876,6 +1016,7 @@ pub fn icon_button(id: &'static str, icon: &'static str, ink: Rgba, hover: Rgba)
         .font_family("Segoe Fluent Icons")
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .active(|s| s.opacity(0.6))
         .child(icon)
 }
 

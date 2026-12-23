@@ -478,7 +478,7 @@ impl Flyleaf {
 
     fn gallery_header(&mut self, inset: f32, wide: bool, cx: &mut Context<Self>) -> Option<Div> {
         let g = self.open_gallery()?.clone();
-        let tint = Tint::field(g.letter(), self.theme.mode);
+        let tint = self.field(g.letter());
         let removing = self.galleries.removing;
         Some(
             div()
@@ -519,7 +519,9 @@ impl Flyleaf {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            icon_button("remove-gallery", "\u{E74D}", tint.ink, alpha(tint.ink, 0.14)).on_click(
+                            icon_button("remove-gallery", "\u{E74D}", tint.ink, alpha(tint.ink, 0.14))
+                                .tooltip(crate::motion::tip("Remove this gallery", "", self.theme))
+                                .on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.galleries.removing = !this.galleries.removing;
                                     cx.notify();
@@ -626,8 +628,8 @@ impl Flyleaf {
         let lift = self.theme.cover_shadow();
         let art = match &book {
             Some(b) => {
-                let real = self.cover_for(b, cx);
-                cover(b, w, real).shadow(lift)
+                let deep = self.theme.cover_lift(1.);
+                self.book_cover(b, w, cx).shadow(lift).hover(|s| s.shadow(deep))
             }
             None => {
                 let stand_in = Book {
@@ -670,7 +672,7 @@ impl Flyleaf {
     fn feature(&mut self, i: usize, cx: &mut Context<Self>) -> Option<Div> {
         let (art, entry, book) = self.entry_cover(i, 0, 184., cx)?;
         let letter = book.as_ref().map_or(26, |b| b.letter());
-        let tint = Tint::field(letter, self.theme.mode);
+        let tint = self.field(letter);
         let started = book.as_ref().is_some_and(|b| self.progress(b).is_some());
         let facts = self.facts(&entry, book.as_ref());
         let title = book.as_ref().map_or(entry.title.clone(), |b| b.title.clone());
@@ -687,6 +689,7 @@ impl Flyleaf {
                 .text_color(tint.ground)
                 .font_weight(FontWeight::SEMIBOLD)
                 .hover(|s| s.opacity(0.88))
+                .active(|s| s.opacity(0.72))
                 .child(if started { "Continue" } else { "Start reading" });
             self.opens(b, entry.clone(), book.clone(), false, cx)
         });

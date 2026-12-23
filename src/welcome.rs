@@ -3,9 +3,10 @@
 use crate::{
     app::{COVER_MAX_BYTES, Flyleaf},
     cover::hash,
-    endpaper::{Endpaper, ease, tile_count},
+    endpaper::{Endpaper, tile_count},
     input::TextInput,
     library::{self, Book, Format},
+    motion::ease,
     shelf::{commas, count},
     system,
     theme::{Mode, Theme},
@@ -719,6 +720,7 @@ impl Flyleaf {
             .bg(t.sel)
             .text_color(t.sel_ink)
             .hover(|s| s.opacity(0.88))
+            .active(|s| s.opacity(0.72))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.go_on(window, cx)))
     }
 }

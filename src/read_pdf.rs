@@ -1,6 +1,7 @@
 //! The PDF reader: a desk with pages on it.
 use crate::{
     app::{Flyleaf, Screen, icon_button},
+    motion::{Arrive, VIEW, tip, within},
     pdf::Opened,
     pixels::{self, Paper},
     theme::Mode,
@@ -11,7 +12,7 @@ use gpui::{
     RenderImage, ScrollEvent, SharedString, Task, Window, div, img, list, prelude::*, px, rgb,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc, time::Instant};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 3.];
 const PAGES_KEPT: usize = 12;
@@ -64,6 +65,8 @@ pub struct PdfReader {
     drawn: HashMap<usize, (Look, Arc<RenderImage>)>,
     /// Pages being drawn. Dropping the task calls the drawing off.
     asked: HashMap<usize, (Look, Option<Task<()>>)>,
+    /// Pages that have only just been drawn, and are fading in.
+    fresh: HashMap<usize, Instant>,
 }
 
 impl PdfReader {
@@ -81,6 +84,7 @@ impl PdfReader {
             list_top: at,
             drawn: HashMap::new(),
             asked: HashMap::new(),
+            fresh: HashMap::new(),
         };
         this.set_facing(view.facing);
         this
@@ -232,7 +236,9 @@ impl Flyleaf {
         .size_full();
 
         let hover = t.desk_line;
-        let button = |id, icon| icon_button(id, icon, t.desk_ink, hover);
+        let button = |id, icon, what: &'static str, key: &'static str| {
+            icon_button(id, icon, t.desk_ink, hover).tooltip(tip(what, key, t))
+        };
         let fit = if zoom == Zoom::Width { "Fit width" } else if zoom == Zoom::Page { "Fit page" } else { "" };
         let label = if fit.is_empty() { format!("{:.0}%", scale * 100.) } else { fit.to_string() };
         let pane = window.viewport_size().width.as_f32() - RAIL;
@@ -252,7 +258,7 @@ impl Flyleaf {
                     .bg(t.desk2)
                     .border_b_1()
                     .border_color(t.desk_line)
-                    .child(div().flex_1().child(button("contents", "\u{E700}").on_click(cx.listener(
+                    .child(div().flex_1().child(button("contents", "\u{E700}", "Contents", "t").on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
                             this.nav.contents = !this.nav.contents;
                             cx.notify();
@@ -263,7 +269,7 @@ impl Flyleaf {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(button("prev", "\u{E70E}").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("prev", "\u{E70E}", "Previous page", "h").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("pageup", false, w, cx);
                                 cx.notify();
                             })))
@@ -273,7 +279,7 @@ impl Flyleaf {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(place),
                             )
-                            .child(button("next", "\u{E70D}").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("next", "\u{E70D}", "Next page", "l").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("pagedown", false, w, cx);
                                 cx.notify();
                             }))),
@@ -286,14 +292,19 @@ impl Flyleaf {
                             .justify_end()
                             .gap_1()
                             .child(
-                                button("facing", if facing == Facing::Off { "\u{E7C3}" } else { "\u{E89A}" })
+                                button(
+                                    "facing",
+                                    if facing == Facing::Off { "\u{E7C3}" } else { "\u{E89A}" },
+                                    if facing == Facing::Off { "Facing pages" } else { "Single pages" },
+                                    "s",
+                                )
                                     .when(facing != Facing::Off, |d| d.bg(hover))
                                     .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                         this.pdf_key("s", false, w, cx);
                                         cx.notify();
                                     })),
                             )
-                            .child(button("out", "\u{E738}").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("out", "\u{E738}", "Zoom out", "-").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("-", false, w, cx);
                                 cx.notify();
                             })))
@@ -319,7 +330,7 @@ impl Flyleaf {
                                         cx.notify();
                                     })),
                             )
-                            .child(button("in", "\u{E710}").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("in", "\u{E710}", "Zoom in", "+").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("+", false, w, cx);
                                 cx.notify();
                             })))
@@ -396,6 +407,7 @@ impl Flyleaf {
         };
         let look = (((w * device).round() as u32).clamp(1, 6000), paper);
         let have = r.drawn.get(&ix).map(|(l, image)| (*l, image.clone()));
+        let r_fresh = r.fresh.get(&ix).is_some_and(|at| within(*at, VIEW));
         if have.as_ref().map(|h| h.0) != Some(look) && r.asked.get(&ix).map(|a| a.0) != Some(look) {
             let job = cx.background_executor().spawn(async move {
                 let mut bitmap = engine.page(doc, ix, look.0).await?;
@@ -419,7 +431,14 @@ impl Flyleaf {
                     }
                     let mut old = Vec::new();
                     match result {
-                        Ok(Some(image)) => old.extend(r.drawn.insert(ix, (look, image)).map(|o| o.1)),
+                        Ok(Some(image)) => {
+                            let had = r.drawn.insert(ix, (look, image));
+                            if had.is_none() {
+                                r.fresh.retain(|_, at| within(*at, VIEW));
+                                r.fresh.insert(ix, Instant::now());
+                            }
+                            old.extend(had.map(|o| o.1));
+                        }
                         Ok(None) => {}
                         // Leave it marked as asked, or a bad page would retry on every frame.
                         Err(e) => {
@@ -446,6 +465,7 @@ impl Flyleaf {
                 r.asked.retain(|p, a| a.1.is_none() || p.abs_diff(here) <= 6);
             }
         }
+        let fresh = r_fresh && !cx.reduce_motion();
         let blank = match paper {
             Paper::White => rgb(0xFFFFFF),
             Paper::Dim => rgb(0xDAD7D1),
@@ -457,7 +477,10 @@ impl Flyleaf {
             .h(px(h))
             .bg(blank)
             .shadow(t.page_shadow())
-            .when_some(have, |d, (_, image)| d.child(img(image).size_full()))
+            .when_some(have, |d, (_, image)| {
+                let page = img(image).size_full();
+                if fresh { d.child(page.arrive(("page", ix), VIEW)) } else { d.child(page) }
+            })
             .into_any_element()
     }
 

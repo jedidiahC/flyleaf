@@ -1,11 +1,12 @@
 //! Finding your way through a book: the timeline on the right, the contents panel, and vim keys.
 use crate::{
     app::{Flyleaf, Screen},
+    motion::{Arrive, POPOVER, glide},
     pixels,
     theme::{Mode, Tint, bar},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, ListState,
+    AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage,
     Rgba, SharedString, Window, div, img, prelude::*, px,
 };
@@ -372,11 +373,11 @@ impl Flyleaf {
         }
 
         let tint = Tint::cover(self.letter());
+        let tab = self.doc() as usize;
         let here = if pdf { (self.place() + 1).to_string() } else { format!("{:.0}%", at * 100.) };
         let marker = div()
             .absolute()
             .right(px(10.))
-            .top(px(y(at) - 10.))
             .h(px(20.))
             .min_w(px(28.))
             .px(px(6.))
@@ -388,7 +389,9 @@ impl Flyleaf {
             .text_color(tint.ink)
             .text_size(px(12.))
             .font_weight(FontWeight::BOLD)
-            .child(here);
+            .child(here)
+            // Jumps travel, so you can see how far you went.
+            .with_spring(("marker", tab), glide(y(at) - 10.), |d, top| d.top(px(top)));
 
         let peek = self.nav.hover.map(|share| self.peek(share, y(share), h, cx));
         let ghost = self.nav.hover.map(|share| line(y(share), 24., 2., ink));
@@ -400,7 +403,11 @@ impl Flyleaf {
             .bg(if pdf { t.desk2 } else { t.bg })
             .child(
                 div().absolute().right(px(14.)).top(px(PAD)).w(px(2.)).h(px(h)).rounded(px(1.)).bg(track).child(
-                    div().w_full().h(px(at * h)).rounded(px(1.)).bg(color),
+                    div()
+                        .w_full()
+                        .rounded(px(1.))
+                        .bg(color)
+                        .with_spring(("read", tab), glide(at * h), |d, tall| d.h(px(tall))),
                 ),
             )
             .children(marks)
@@ -440,7 +447,7 @@ impl Flyleaf {
                     })),
             )
             // Last, so it sits above the page.
-            .children(peek)
+            .children(peek.map(|p| p.arrive("peek", POPOVER)))
     }
 
     /// Dragging keeps working after the pointer slides off the rail; letting go is what jumps.
@@ -622,6 +629,7 @@ impl Flyleaf {
                             "This file has no chapter list. The timeline and page numbers still work.",
                         ))
                     })
+                    .arrive("toc-in", POPOVER)
                     .into_any_element(),
             );
         }
@@ -659,6 +667,7 @@ impl Flyleaf {
                             .child(div().w(px(140.)).font_weight(FontWeight::SEMIBOLD).child(keys))
                             .child(div().text_color(t.ink2).child(what))
                     }))
+                    .arrive("keys-in", POPOVER)
                     .into_any_element(),
             );
         }

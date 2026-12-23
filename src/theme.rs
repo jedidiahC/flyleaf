@@ -71,9 +71,38 @@ impl Theme {
         }
     }
 
+    /// Part way from one theme to another. The mode is already the new one.
+    pub fn between(from: &Theme, to: &Theme, k: f32) -> Theme {
+        let m = |f: fn(&Theme) -> Rgba| mix(f(from), f(to), k);
+        Theme {
+            mode: to.mode,
+            bg: m(|t| t.bg),
+            sunk: m(|t| t.sunk),
+            hover: m(|t| t.hover),
+            line: m(|t| t.line),
+            ink: m(|t| t.ink),
+            ink2: m(|t| t.ink2),
+            ink3: m(|t| t.ink3),
+            sel: m(|t| t.sel),
+            sel_ink: m(|t| t.sel_ink),
+            read: m(|t| t.read),
+            desk: m(|t| t.desk),
+            desk2: m(|t| t.desk2),
+            desk_ink: m(|t| t.desk_ink),
+            desk_line: m(|t| t.desk_line),
+        }
+    }
+
     pub fn cover_shadow(&self) -> Vec<BoxShadow> {
-        let (a, b) = if self.mode == Mode::Night { (0x99, 0x66) } else { (0x33, 0x1A) };
-        vec![shadow(1., 2., a), shadow(5., 12., b)]
+        self.cover_lift(0.)
+    }
+    /// A cover's shadow deepens under the pointer; `k` goes from 0 at rest to 1.
+    pub fn cover_lift(&self, k: f32) -> Vec<BoxShadow> {
+        let night = self.mode == Mode::Night;
+        let (a, b) = if night { ((0x99, 0x99), (0x66, 0x8C)) } else { ((0x33, 0x38), (0x1A, 0x2E)) };
+        let at = |from: f32, to: f32| from + (to - from) * k;
+        let tone = |(from, to): (u32, u32)| at(from as f32, to as f32).round().clamp(0., 255.) as u32;
+        vec![shadow(at(1., 2.), at(2., 4.), tone(a)), shadow(at(5., 14.), at(12., 28.), tone(b))]
     }
     pub fn page_shadow(&self) -> Vec<BoxShadow> {
         vec![shadow(2., 6., 0x59), shadow(12., 36., 0x47)]
@@ -107,6 +136,14 @@ impl Tint {
     pub fn cover(letter: usize) -> Self {
         let p = PALETTE[letter].map(rgb);
         Tint { ground: p[0], ink: p[4], shapes: [p[1], p[2], p[3]] }
+    }
+    pub fn between(from: Tint, to: Tint, k: f32) -> Self {
+        let m = |a, b| mix(a, b, k);
+        Tint {
+            ground: m(from.ground, to.ground),
+            ink: m(from.ink, to.ink),
+            shapes: [0, 1, 2].map(|i| m(from.shapes[i], to.shapes[i])),
+        }
     }
     /// Large areas sink towards the night ground after dark.
     pub fn field(letter: usize, mode: Mode) -> Self {

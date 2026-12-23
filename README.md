@@ -1,35 +1,108 @@
 # flyleaf
 
-A native Windows reader for PDFs and EPUBs, built with GPUI. Look and measurements: `design/tokens.md`.
+A quiet, native Windows reader for PDFs and EPUBs.
 
-- `cargo run --release -- "<your books folder>"` (the folder is remembered after the first run)
-- `--open "<title or path>"` opens a book straight away
-- `pdfium.dll` is looked for next to the exe, then in `vendor/pdfium/bin` (bblanchon/pdfium-binaries, chromium/8218, win-x64)
-- Keys: `?` while reading. Vim-style: `j k d u h l gg G 140G [ ] ma 'a Ctrl-O Ctrl-I`; `s` for facing pages, `S` to shift the pairs
-- Tabs: `gt gT 2gt`, `Ctrl-Tab`, `Ctrl-1..9`, `Ctrl-W` or `q` closes, `Esc` goes to the library and leaves books open
-- It starts on the book you were last reading, with the other tabs asleep until you open them
-- Zoom, colours, facing pages (PDF) and text size (EPUB) are remembered per book
-- Folders nest in the sidebar as they do on disk. To shelve books somewhere else without moving any files, map them in
-  `%LOCALAPPDATA%\flyleaf\shelves.json`: `{"Papers/unsorted": "Papers/Databases", "Papers/unsorted/x.pdf": "Maths"}`.
-  Keys are files or folders inside the library; the closest match wins. Refresh the shelf to pick up changes.
-- Settings, reading positions and cover cache: `%LOCALAPPDATA%\flyleaf`. The library itself is only ever read.
+Point it at your books folder and it becomes a wall of covers. Open one and everything else gets out of the way.
+It's built in Rust with [GPUI](https://www.gpui.rs), and it only ever reads your files: nothing is moved, copied or changed.
 
-## Agents
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/library-night.png">
+  <img src="docs/library-day.png" alt="The library: the book you left off, with a line from the page you were on, above a wall of colourful covers">
+</picture>
 
-`flyleaf-mcp.exe` is an MCP server (stdio) that controls the running window, and opens one if there isn't one:
+## The library
+
+Colour is the alphabet. A book's first letter picks its colour, so the shelf runs from red to violet and you learn where
+things are by eye. Books without a cover get one drawn for them, always the same one.
+
+![The Fiction folder at night, with Adventure, Gothic and Science fiction nested under it in the sidebar](docs/folders.png)
+
+- Folders nest in the sidebar as they do on disk
+- Search titles, authors and filenames with `Ctrl K`, or jump by letter down the right edge
+- Folders are scanned many at a time, and covers load as you reach them, which suits a library on Google Drive
+- Three lights to read in: Day, Dusk and Night
+
+## Reading
+
+![An EPUB at dusk, opening on a chapter with a full-width coloured title](docs/epub.png)
+
+![A PDF with two facing pages side by side on a dark desk](docs/pdf.png)
+
+- The timeline down the right shows chapters, your marks and how far you've come. Hover to preview, click to jump
+- Tabs keep several books open, and flyleaf starts on the one you were last reading
+- PDFs can show facing pages, and their paper can follow the theme
+- Your place, zoom, colours and text size are remembered for each book
+
+Press `?` in a book for all the keys. The ones worth knowing:
+
+| Keys | |
+|---|---|
+| `j` `k`, `d` `u` | Scroll, half a page |
+| `h` `l`, `[` `]` | Previous and next page, chapter |
+| `gg` `G` `140G` | Start, end, page 140 |
+| `ma` `'a` | Set a mark, go back to it |
+| `Ctrl O` `Ctrl I` | Back and forward through jumps |
+| `s` | Facing pages (PDF) |
+| `t`, `c` | Contents, change the light |
+| `gt` `gT`, `Ctrl 1`–`9` | Switch tabs |
+| `Esc`, `q` | Back to the library, close the book |
+
+## Install
+
+Download the zip from [Releases](https://github.com/jedidiahC/flyleaf/releases), unzip it anywhere, keep the files
+together and run `flyleaf.exe`. It needs 64-bit Windows and the
+[Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which most PCs already have. The app isn't signed,
+so Windows may warn you the first time.
+
+To build it yourself, with [Rust](https://rustup.rs) installed:
 
 ```
-claude mcp add --scope user flyleaf -- <path to this repo>\target\release\flyleaf-mcp.exe
+cargo run --release
 ```
 
-Any other MCP client takes the same path as its command. Agents can search and show the library, open and close
-books, move around, read and search text, look at PDF pages, set marks and change the view. They can't touch book files.
-The app listens on 127.0.0.1 only, with a fresh token each run in `%LOCALAPPDATA%\flyleaf\control.json`.
+The first run looks for folders that might be your library, then fills in a page as it reads them.
+Each tile takes the colour of a book it finds.
 
-## Galleries
+![The first run: a patterned page filling with colour as 105 books are counted](docs/welcome.png)
 
-Custom library pages, built by agents with `save_gallery` and kept in `%LOCALAPPDATA%\flyleaf\galleries.json`.
-A gallery is a list of sections: `feature`, `row`, `grid`, `list`, `path` (numbered steps you tick off), `text`, `quote`.
-Sections hold hand-picked books, with notes and page ranges, or a query that stays up to date.
+## Working with agents
 
-`FLYLEAF_DATA` points a test copy at another data folder.
+`flyleaf-mcp.exe` is an [MCP](https://modelcontextprotocol.io) server that lets an assistant read alongside you.
+It can search the library, open books, turn pages, read and search the text, look at PDF pages and set marks.
+It can't touch the book files.
+
+```
+claude mcp add --scope user flyleaf -- <where you put it>\flyleaf-mcp.exe
+```
+
+Other MCP clients take the same path as their command. It controls the window you have open, or opens one. The app listens
+on 127.0.0.1 only, with a new token each run.
+
+Agents can also build **galleries**: library pages of their own, such as a course with steps to tick off, a reading list
+with notes and page ranges, or a shelf that fills itself from a search.
+
+## Shelving without moving files
+
+To file books under other folders and leave the disk alone, map them in `%LOCALAPPDATA%\flyleaf\shelves.json`:
+
+```json
+{
+  "Papers/unsorted": "Papers/Databases",
+  "Papers/unsorted/x.pdf": "Maths"
+}
+```
+
+Keys are files or folders inside the library, and the closest match wins. Refresh the shelf to pick up changes.
+
+## For developers
+
+- `flyleaf <folder>` uses another library, and `--open "<title or path>"` opens a book straight away
+- Settings, reading places and saved covers live in `%LOCALAPPDATA%\flyleaf`. Set `FLYLEAF_DATA` to run a test copy
+  somewhere else
+- `pdfium.dll` is looked for next to the exe, then in `vendor/pdfium/bin`
+  ([pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), chromium/8218, win-x64)
+- Colours, type, spacing and motion are written down in [design/tokens.md](design/tokens.md), with a clickable prototype
+  in `design/index.html`
+
+The books in these screenshots are a demo library of public domain classics. Fonts are Schibsted Grotesk and Literata,
+both under the SIL Open Font License.

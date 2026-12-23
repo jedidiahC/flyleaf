@@ -200,6 +200,8 @@ pub fn cover(book: &Book, w: f32, real: Option<Arc<RenderImage>>) -> Div {
                 .font_weight(if serif { FontWeight::SEMIBOLD } else { FontWeight::BOLD })
                 .text_size(px(size))
                 .line_height(px(size * 1.08))
+                // Lines this tight cut the tails off a last g or y.
+                .pb(px(size * 0.2))
                 .line_clamp(((0.64 * w / (size * 1.08)) as usize).max(1))
                 .text_ellipsis()
                 .child(SharedString::from(book.title.clone())),

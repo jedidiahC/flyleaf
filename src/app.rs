@@ -64,8 +64,9 @@ pub enum Screen {
 pub struct Flyleaf {
     pub books: Vec<Book>,
     pub shown: Vec<usize>,
+    /// The whole tree, parents before children: "Design", "Design/Type".
     pub folders: Vec<(String, usize)>,
-    /// `None` is every book; `Some("")` is loose files.
+    /// `None` is every book; `Some("")` is loose files. Takes in the folders below it.
     pub folder: Option<String>,
     pub format: Option<Format>,
     pub search: Entity<TextInput>,
@@ -98,6 +99,11 @@ pub struct Flyleaf {
     pub focus: FocusHandle,
     open_on_start: Option<String>,
     _subs: Vec<Subscription>,
+}
+
+/// "Design/Type" is in "Design", which is in nothing.
+pub fn parent(folder: &str) -> Option<String> {
+    folder.rsplit_once('/').map(|(up, _)| up.to_string())
 }
 
 impl Flyleaf {
@@ -221,23 +227,26 @@ impl Flyleaf {
     }
 
     fn set_books(&mut self, mut books: Vec<Book>, cx: &mut Context<Self>) {
+        // Read again each time, so refreshing the shelf picks up changes.
+        let shelves: library::Shelves = library::load("shelves.json").unwrap_or_default();
+        let root = self.state.root.clone().unwrap_or_default();
         for b in &mut books {
+            b.folder = shelves.folder(&root, &b.path);
             if let Some((title, author)) = self.names.get(&b.key()) {
                 b.title = title.clone();
                 b.author = author.clone().or(b.author.take());
             }
         }
         library::sort(&mut books);
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for b in &books {
-            *counts.entry(&b.folder).or_default() += 1;
+        self.folders = library::folders(&books);
+        // The folder on show may have gone since the last look.
+        while let Some(f) = self.folder.take() {
+            if self.folders.iter().any(|x| x.0 == f) {
+                self.folder = Some(f);
+                break;
+            }
+            self.folder = parent(&f);
         }
-        let mut folders: Vec<_> = counts.into_iter().map(|(f, n)| (f.to_string(), n)).collect();
-        // Biggest first, loose files last.
-        folders.sort_by(|a, b| {
-            (a.0.is_empty(), std::cmp::Reverse(a.1), &a.0).cmp(&(b.0.is_empty(), std::cmp::Reverse(b.1), &b.0))
-        });
-        self.folders = folders;
         self.books = books;
         self.refilter(cx);
         self.resolve_gallery();
@@ -259,13 +268,40 @@ impl Flyleaf {
         }
     }
 
+    /// Show a folder, unfolding the sidebar down to it.
+    pub fn show_folder(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
+        let mut up = folder.as_deref().and_then(parent);
+        let mut changed = false;
+        while let Some(f) = up {
+            up = parent(&f);
+            changed |= self.state.open_folders.insert(f);
+        }
+        if changed {
+            self.save_state();
+        }
+        self.folder = folder;
+        self.refilter(cx);
+    }
+
+    pub fn fold(&mut self, folder: &str, open: bool, cx: &mut Context<Self>) {
+        let changed = if open {
+            self.state.open_folders.insert(folder.to_string())
+        } else {
+            self.state.open_folders.remove(folder)
+        };
+        if changed {
+            self.save_state();
+            cx.notify();
+        }
+    }
+
     pub fn refilter(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).text().to_lowercase();
         let words: Vec<&str> = query.split_whitespace().collect();
         self.shown = (0..self.books.len())
             .filter(|&i| {
                 let b = &self.books[i];
-                if self.folder.as_ref().is_some_and(|f| *f != b.folder)
+                if self.folder.as_ref().is_some_and(|f| !b.is_in(f))
                     || self.format.is_some_and(|f| f != b.format)
                 {
                     return false;

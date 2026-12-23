@@ -232,7 +232,7 @@ fn tools() -> Value {
         "description": "Fill the section with whatever matches, kept up to date, in place of books.",
         "properties": {
             "search": { "type": "string", "description": "Words that must all appear in the title, author or filename." },
-            "folder": { "type": "string" },
+            "folder": { "type": "string", "description": "Path like \"Design/Type\", or just the last part. Includes the folders inside it." },
             "format": format,
             "status": { "type": "string", "enum": ["unread", "reading", "finished"] },
             "limit": { "type": "integer", "minimum": 1, "maximum": 300 },
@@ -260,9 +260,9 @@ its source, and from the position it opens at.",
     });
     json!([
         tool("get_status", "What's open", "What flyleaf is showing now: the book on screen, position, chapter, marks and view, or how the library is filtered. Also open tabs, theme and text size.", LOOK, json!({}), &[]),
-        tool("search_library", "Search the library", "List books by words in their title, author or filename, with ids, reading progress and folder. Doesn't change the screen. With no arguments it lists everything, 30 at a time, along with the folder names.", LOOK, json!({
+        tool("search_library", "Search the library", "List books by words in their title, author or filename, with ids, reading progress and folder. Doesn't change the screen. With no arguments it lists everything, 30 at a time, along with the top folders. Pass a folder to see the folders inside it.", LOOK, json!({
             "query": { "type": "string" },
-            "folder": { "type": "string" },
+            "folder": { "type": "string", "description": "Path like \"Design/Type\", or just the last part. Includes the folders inside it." },
             "format": format,
             "status": { "type": "string", "enum": ["unread", "reading", "finished"] },
             "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
@@ -271,7 +271,7 @@ its source, and from the position it opens at.",
         tool("show_library", "Show the library", "Go to the library. Open books stay open in their tabs. Shows a gallery, or all books narrowed by what you pass.", ACT, json!({
             "gallery": { "type": "string", "description": "Gallery id. Can't be combined with the others." },
             "search": { "type": "string" },
-            "folder": { "type": "string" },
+            "folder": { "type": "string", "description": "Path like \"Design/Type\", or just the last part. Includes the folders inside it." },
             "format": format,
         }), &[]),
         tool("open_book", "Open a book", "Open a book in a tab and show it, where the user last stopped unless you give a position. A book that is already open is brought to the front. Waits until it's ready.", ACT, json!({

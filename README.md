@@ -9,6 +9,9 @@ A native Windows reader for PDFs and EPUBs, built with GPUI. Look and measuremen
 - Tabs: `gt gT 2gt`, `Ctrl-Tab`, `Ctrl-1..9`, `Ctrl-W` or `q` closes, `Esc` goes to the library and leaves books open
 - It starts on the book you were last reading, with the other tabs asleep until you open them
 - Zoom, colours, facing pages (PDF) and text size (EPUB) are remembered per book
+- Folders nest in the sidebar as they do on disk. To shelve books somewhere else without moving any files, map them in
+  `%LOCALAPPDATA%\flyleaf\shelves.json`: `{"Papers/unsorted": "Papers/Databases", "Papers/unsorted/x.pdf": "Maths"}`.
+  Keys are files or folders inside the library; the closest match wins. Refresh the shelf to pick up changes.
 - Settings, reading positions and cover cache: `%LOCALAPPDATA%\flyleaf`. The library itself is only ever read.
 
 ## Agents

@@ -1,6 +1,6 @@
 //! What agents can do. `flyleaf-mcp` connects here over loopback with a token only this user can read.
 use crate::{
-    app::{Flyleaf, Screen},
+    app::{Flyleaf, Screen, parent},
     gallery::{Gallery, Query, Status},
     library::{self, Book, Format},
     read_pdf::{Facing, Zoom},
@@ -398,10 +398,9 @@ impl Flyleaf {
                     let folder = a.folder.map(|f| self.find_folder(&f)).transpose()?;
                     self.to_library(window, cx);
                     self.show_gallery(None);
-                    self.folder = folder;
                     self.format = a.format;
                     self.search.update(cx, |s, cx| s.set(a.search.unwrap_or_default(), cx));
-                    self.refilter(cx);
+                    self.show_folder(folder, cx);
                 }
                 self.status_json(cx)
             }
@@ -573,12 +572,32 @@ impl Flyleaf {
         self.chapters().iter().rfind(|c| c.2 <= item).map(|c| c.0.to_string())
     }
 
-    fn find_folder(&self, name: &str) -> Result<String> {
-        let hit = self.folders.iter().find(|f| f.0.eq_ignore_ascii_case(name));
-        hit.map(|f| f.0.clone()).with_context(|| {
-            let all: Vec<_> = self.folders.iter().map(|f| f.0.as_str()).filter(|f| !f.is_empty()).collect();
-            format!("No folder called \u{201c}{name}\u{201d}. There are: {}.", all.join(", "))
-        })
+    /// By full path, or by its own name when only one folder has it.
+    pub fn find_folder(&self, name: &str) -> Result<String> {
+        let name = name.trim_matches('/');
+        let all = || self.folders.iter().map(|f| f.0.as_str());
+        if let Some(f) = all().find(|f| f.eq_ignore_ascii_case(name)) {
+            return Ok(f.to_string());
+        }
+        let hits: Vec<_> =
+            all().filter(|f| f.rsplit('/').next().is_some_and(|leaf| leaf.eq_ignore_ascii_case(name))).collect();
+        match hits[..] {
+            [one] => Ok(one.to_string()),
+            [] => {
+                let top: Vec<_> = all().filter(|f| !f.is_empty() && !f.contains('/')).collect();
+                bail!("No folder called \u{201c}{name}\u{201d}. The top ones are: {}.", top.join(", "))
+            }
+            _ => bail!("Several folders are called \u{201c}{name}\u{201d}. Use a full path: {}.", hits.join(", ")),
+        }
+    }
+
+    /// The folders directly inside one, or the top ones.
+    fn folders_in(&self, folder: Option<&str>) -> Vec<Value> {
+        self.folders
+            .iter()
+            .filter(|f| !f.0.is_empty() && parent(&f.0).as_deref() == folder)
+            .map(|(name, n)| json!({ "name": name, "books": n }))
+            .collect()
     }
 
     /// By id, then exact title, then words, as long as only one book fits.
@@ -621,7 +640,7 @@ impl Flyleaf {
             folder: a.folder.map(|f| self.find_folder(&f)).transpose()?,
             format: a.format,
             status: a.status,
-            limit: None,
+            limit: Some(usize::MAX),
         };
         let hits = self.matching(&query);
         let offset = a.offset.unwrap_or(0);
@@ -632,14 +651,11 @@ impl Flyleaf {
             .map(|b| self.book_json(b))
             .collect();
         let mut out = json!({ "total": hits.len(), "offset": offset, "books": page });
-        if query.folder.is_none() && offset == 0 {
-            let folders: Vec<Value> = self
-                .folders
-                .iter()
-                .filter(|f| !f.0.is_empty())
-                .map(|(name, n)| json!({ "name": name, "books": n }))
-                .collect();
-            out["folders"] = json!(folders);
+        if offset == 0 {
+            let folders = self.folders_in(query.folder.as_deref());
+            if !folders.is_empty() {
+                out["folders"] = json!(folders);
+            }
         }
         Ok(out)
     }

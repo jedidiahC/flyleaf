@@ -237,7 +237,7 @@ impl Flyleaf {
         let words: Vec<&str> = search.split_whitespace().collect();
         self.books
             .iter()
-            .filter(|b| q.folder.as_ref().is_none_or(|f| f.eq_ignore_ascii_case(&b.folder)))
+            .filter(|b| q.folder.as_ref().is_none_or(|f| b.is_in(f)))
             .filter(|b| q.format.is_none_or(|f| f == b.format))
             .filter(|b| q.status.is_none_or(|s| s == self.reading_status(b)))
             .filter(|b| b.matches(&words))
@@ -270,13 +270,10 @@ impl Flyleaf {
                         .and_then(|o| o.done);
                 }
             }
-            if let Some(q) = &s.query
-                && let Some(f) = &q.folder
+            if let Some(q) = &mut s.query
+                && let Some(f) = &mut q.folder
             {
-                ensure!(
-                    self.folders.iter().any(|x| x.0.eq_ignore_ascii_case(f)),
-                    "sections[{i}]: no folder called \u{201c}{f}\u{201d}."
-                );
+                *f = self.find_folder(f).with_context(|| format!("sections[{i}]"))?;
             }
         }
         let all = self.galleries.all.clone();

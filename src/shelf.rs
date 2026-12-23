@@ -1,8 +1,8 @@
 //! The library screen.
 use crate::{
-    app::{Flyleaf, icon_button},
+    app::{Flyleaf, icon_button, parent},
     cover::cover,
-    library::{Book, Format},
+    library::{Book, Format, is_below},
     theme::{Mode, Tint, alpha, bar},
 };
 use gpui::{
@@ -182,13 +182,11 @@ impl Flyleaf {
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let row = |id: usize, label: SharedString, n: usize, on: bool, to: Option<String>| {
+        let row = |id: usize, on: bool| {
             div()
                 .id(("folder", id))
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap_2()
                 .h(px(32.))
                 .flex_none()
                 .px(px(10.))
@@ -196,18 +194,14 @@ impl Flyleaf {
                 .cursor_pointer()
                 .when(on, |d| d.bg(t.sel).text_color(t.sel_ink).font_weight(FontWeight::MEDIUM))
                 .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                .child(div().min_w_0().truncate().child(label))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(if on { t.sel_ink } else { t.ink3 })
-                        .child(commas(n)),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.show_gallery(None);
-                    this.folder = to.clone();
-                    this.refilter(cx);
-                }))
+        };
+        let books = |n: usize, on: bool| {
+            div()
+                .flex_none()
+                .pl(px(8.))
+                .text_size(px(13.))
+                .text_color(if on { t.sel_ink } else { t.ink3 })
+                .child(commas(n))
         };
         let browsing = self.galleries.open.is_none();
         let galleries = self.galleries.all.iter().enumerate().map(|(i, g)| {
@@ -235,10 +229,68 @@ impl Flyleaf {
         let label = |s: &'static str| {
             div().flex_none().px(px(10.)).pt(px(16.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child(s)
         };
-        let folders = self.folders.iter().enumerate().map(|(i, (name, n))| {
-            let label = if name.is_empty() { "Not in a folder".into() } else { name.clone().into() };
-            row(i + 1, label, *n, browsing && self.folder.as_ref() == Some(name), Some(name.clone()))
-        });
+        let open = &self.state.open_folders;
+        let mut folded: Option<&str> = None;
+        let mut folders = Vec::new();
+        for (i, (name, n)) in self.folders.iter().enumerate() {
+            // Skip everything below a folded folder; the tree lists it straight after.
+            if folded.is_some_and(|f| is_below(name, f)) {
+                continue;
+            }
+            let has_more = self.folders.get(i + 1).is_some_and(|next| is_below(&next.0, name));
+            let unfolded = has_more && open.contains(name);
+            folded = (has_more && !unfolded).then_some(name.as_str());
+            let on = browsing && self.folder.as_ref() == Some(name);
+            // Folded away over the folder on show: hint at where you are.
+            let holds = browsing && folded.is_some() && self.folder.as_ref().is_some_and(|f| is_below(f, name));
+            let depth = name.matches('/').count();
+            let label: SharedString = match name.rsplit('/').next() {
+                Some("") | None => "Not in a folder".into(),
+                Some(leaf) => leaf.to_string().into(),
+            };
+            let (to, fold) = (name.clone(), name.clone());
+            let arrow = div()
+                .id(("fold", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(22.))
+                .h(px(32.))
+                .when(has_more, |d| {
+                    d.font_family("Segoe Fluent Icons")
+                        .text_size(px(10.))
+                        .text_color(if on { t.sel_ink } else { t.ink3 })
+                        .child(if unfolded { "\u{E70D}" } else { "\u{E76C}" })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            // Only the arrow: the row underneath would open the folder too.
+                            cx.stop_propagation();
+                            this.fold(&fold, !unfolded, cx);
+                        }))
+                });
+            folders.push(
+                row(i + 1, on)
+                    .pl(px(2. + 14. * depth as f32))
+                    .when(holds, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(arrow)
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(books(*n, on))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.show_gallery(None);
+                        // A second click on the folder you're in folds it again.
+                        this.fold(&to, has_more && !(on && unfolded), cx);
+                        this.show_folder(Some(to.clone()), cx);
+                    })),
+            );
+        }
+        let all_on = browsing && self.folder.is_none();
+        let all = row(0, all_on)
+            .child(div().flex_1().min_w_0().truncate().child("All books"))
+            .child(books(self.books.len(), all_on))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.show_gallery(None);
+                this.show_folder(None, cx);
+            }));
         let modes = Mode::ALL.iter().enumerate().map(|(i, &(mode, name))| {
             let on = t.mode == mode;
             let swatch = [rgb(0xFFFFFF), rgb(0xF6E1D4), rgb(0x141416)][i];
@@ -266,7 +318,7 @@ impl Flyleaf {
             .p(px(8.))
             .flex()
             .flex_col()
-            .child(row(0, "All books".into(), self.books.len(), browsing && self.folder.is_none(), None))
+            .child(all)
             .child(
                 div()
                     .id("folders")
@@ -409,8 +461,38 @@ impl Flyleaf {
         let title: SharedString = match &self.folder {
             None => "All books".into(),
             Some(f) if f.is_empty() => "Not in a folder".into(),
-            Some(f) => f.clone().into(),
+            Some(f) => f.rsplit('/').next().unwrap_or(f).to_string().into(),
         };
+        // The folders above this one, each a way back up.
+        let mut above = Vec::new();
+        let mut up = self.folder.as_deref().and_then(parent);
+        while let Some(f) = up {
+            up = parent(&f);
+            above.insert(0, f);
+        }
+        let trail = (!above.is_empty()).then(|| {
+            div().flex().min_w_0().overflow_hidden().text_size(px(13.)).line_height(px(18.)).text_color(t.ink3).children(
+                above.into_iter().enumerate().map(|(i, f)| {
+                    let leaf = f.rsplit('/').next().unwrap_or(&f).to_string();
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .when(i > 0, |d| d.child(div().flex_none().px(px(6.)).child("/")))
+                        .child(
+                            div()
+                                .id(("above", i))
+                                .min_w_0()
+                                .truncate()
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(t.ink))
+                                .child(leaf)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.show_folder(Some(f.clone()), cx)
+                                })),
+                        )
+                }),
+            )
+        });
         let focused = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
         let searching = self.searching(cx);
         let formats = [("All", None), ("PDF", Some(Format::Pdf)), ("EPUB", Some(Format::Epub))];
@@ -423,15 +505,23 @@ impl Flyleaf {
             .gap(px(12.))
             .bg(t.bg)
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(24.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(title),
+                div().flex_1().min_w_0().children(trail).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(24.))
+                                .line_height(px(30.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(title),
+                        )
+                        .child(div().flex_none().text_color(t.ink3).child(count(self.shown.len()))),
+                ),
             )
-            .child(div().flex_1().whitespace_nowrap().text_color(t.ink3).child(count(self.shown.len())))
             .child(
                 div()
                     .id("search")
@@ -737,9 +827,10 @@ impl Flyleaf {
             "escape" => {
                 if self.searching(cx) {
                     self.search.update(cx, |s, cx| s.clear(cx));
-                } else if !typing && self.folder.is_some() {
-                    self.folder = None;
-                    self.refilter(cx);
+                } else if !typing && let Some(f) = &self.folder {
+                    // Up one level at a time.
+                    let up = parent(f);
+                    self.show_folder(up, cx);
                 }
                 window.focus(&self.focus, cx);
                 return true;

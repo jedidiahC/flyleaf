@@ -3,7 +3,7 @@ use crate::{
     app::{Flyleaf, Screen},
     books::{epub::{Block, EpubBook, Kind}, pixels},
     reader::timeline::RAIL,
-    ui::{cover::motif, motion::{VIEW, along, tip}, theme::alpha, widgets::icon_button},
+    ui::{cover::motif, motion::{VIEW, along, tip}, scroll::{wheel, wheel_layer}, theme::alpha, widgets::icon_button},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, ListAlignment, ListOffset,
@@ -175,6 +175,7 @@ impl Flyleaf {
 
     pub fn epub_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        self.glide_on(window, cx);
         let timeline = self.timeline(window, cx);
         let plugins = self.plugin_buttons(t.ink2, t.hover, cx);
         // Bars stay while something hangs from them.
@@ -238,7 +239,26 @@ impl Flyleaf {
                     cx.notify();
                 }
             }))
-            .child(div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(text)).child(timeline))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().relative().flex_1().min_w_0().h_full().child(text).child(wheel_layer(cx.listener(
+                        |this, e: &gpui::ScrollEvent, _, cx| {
+                            let by = wheel(e);
+                            if by == 0. {
+                                return;
+                            }
+                            this.nav.scroll.by(by);
+                            if let Some(r) = this.epub() {
+                                r.show_bars(false);
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        },
+                    ))))
+                    .child(timeline),
+            )
             .when(bars, |d| {
                 d.child(
                     div()
@@ -524,15 +544,18 @@ impl Flyleaf {
     pub fn epub_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let size = self.font_size();
         let page = window.viewport_size().height.as_f32() - 40. - 2. * size * 1.65 - 52.;
+        if matches!(key, "home" | "end") {
+            self.nav.scroll.stop();
+        }
         let Some(r) = self.epub() else { return false };
         match key {
             "space" | "pagedown" | "right" | "pageup" | "left" => {
                 let up = matches!(key, "pageup" | "left") || (key == "space" && shift);
-                r.list.scroll_by(px(if up { -page } else { page }));
                 r.show_bars(false);
+                self.nav.scroll.by(if up { -page } else { page });
             }
-            "down" => r.list.scroll_by(px(80.)),
-            "up" => r.list.scroll_by(px(-80.)),
+            "down" => self.nav.scroll.by(80.),
+            "up" => self.nav.scroll.by(-80.),
             "home" => r.list.scroll_to(ListOffset::default()),
             "end" => r.list.scroll_to_end(),
             "+" | "=" => self.set_font_size(size + 1., cx),

@@ -3,10 +3,10 @@ use crate::{
     app::Flyleaf,
     books::library::{Book, Format},
     gallery::{Entry, Gallery, Kind},
-    ui::{cover::{cover, motif}, theme::{Tint, alpha}, widgets::{heading, icon_button}},
+    ui::{cover::{cover, motif}, scroll::{wheel, wheel_layer}, theme::{Tint, alpha}, widgets::{heading, icon_button}},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, Stateful, Window, div, list,
+    AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, ScrollEvent, Stateful, Window, div, list,
     prelude::*, px,
 };
 
@@ -71,35 +71,47 @@ impl Flyleaf {
             self.galleries.list = ListState::new(lines.len(), ListAlignment::Top, px(1400.));
             if same && top.item_ix < lines.len() {
                 self.galleries.list.scroll_to(top);
+                self.galleries.scroll.settle(1.);
+            } else {
+                self.galleries.scroll.stop();
             }
             self.galleries.shape = shape;
         }
+        if self.galleries.scroll.tick(&self.galleries.list, cx.reduce_motion()) {
+            window.request_animation_frame();
+        }
         let wide = window.viewport_size().width.as_f32() >= 1100.;
         let this = cx.entity();
-        Some(
-            list(self.galleries.list.clone(), move |ix, _, cx| {
-                this.update(cx, |this, cx| {
-                    let line = match lines[ix] {
-                        Line::Header => this.gallery_header(inset, wide, cx),
-                        Line::Title(i) => this.section_title(i, cols, cx),
-                        Line::Feature(i) => this.feature(i, cx),
-                        Line::Covers(i, from, to) => this.covers_line(i, from..to, cover_w, cx),
-                        Line::Item(i, j) => this.item_line(i, j, cx),
-                        Line::Step(i, j) => this.step_line(i, j, cx),
-                        Line::Quote(i) => this.quote_line(i, cx),
-                        Line::Empty => {
-                            Some(div().pt(px(16.)).text_color(this.theme.ink3).child("Nothing matches this yet."))
-                        }
-                        Line::End => Some(div().h(px(64.))),
-                    };
-                    let line = line.unwrap_or_else(div);
-                    let inset = if matches!(lines[ix], Line::Header) { 0. } else { inset };
-                    div().w_full().px(px(inset)).child(line).into_any_element()
-                })
+        let lines = list(self.galleries.list.clone(), move |ix, _, cx| {
+            this.update(cx, |this, cx| {
+                let line = match lines[ix] {
+                    Line::Header => this.gallery_header(inset, wide, cx),
+                    Line::Title(i) => this.section_title(i, cols, cx),
+                    Line::Feature(i) => this.feature(i, cx),
+                    Line::Covers(i, from, to) => this.covers_line(i, from..to, cover_w, cx),
+                    Line::Item(i, j) => this.item_line(i, j, cx),
+                    Line::Step(i, j) => this.step_line(i, j, cx),
+                    Line::Quote(i) => this.quote_line(i, cx),
+                    Line::Empty => {
+                        Some(div().pt(px(16.)).text_color(this.theme.ink3).child("Nothing matches this yet."))
+                    }
+                    Line::End => Some(div().h(px(64.))),
+                };
+                let line = line.unwrap_or_else(div);
+                let inset = if matches!(lines[ix], Line::Header) { 0. } else { inset };
+                div().w_full().px(px(inset)).child(line).into_any_element()
             })
-            .size_full()
-            .into_any_element(),
-        )
+        })
+        .size_full();
+        let wheel = wheel_layer(cx.listener(|this, e: &ScrollEvent, _, cx| {
+            let by = wheel(e);
+            if by != 0. {
+                this.galleries.scroll.by(by);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }));
+        Some(div().relative().size_full().child(lines).child(wheel).into_any_element())
     }
 
     fn open_gallery(&self) -> Option<&Gallery> {

@@ -5,6 +5,7 @@ use crate::{
     app::Flyleaf,
     books::library::{Book, Format},
     store,
+    ui::scroll::Scroller,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, ListAlignment, ListState, Window, px};
@@ -158,6 +159,7 @@ pub struct Galleries {
     expanded: HashSet<usize>,
     removing: bool,
     list: ListState,
+    scroll: Scroller,
     shape: Option<(String, usize, usize)>,
 }
 
@@ -176,6 +178,7 @@ impl Galleries {
             expanded: HashSet::new(),
             removing: false,
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            scroll: Scroller::default(),
             shape: None,
         }
     }
@@ -357,20 +360,24 @@ impl Flyleaf {
     }
 
     pub fn gallery_key(&mut self, key: &str, shift: bool, was_g: bool, window: &Window) -> bool {
-        let list = &self.galleries.list;
+        let Galleries { list, scroll, .. } = &mut self.galleries;
         let page = window.viewport_size().height.as_f32() - 72.;
         match key {
-            "j" | "down" => list.scroll_by(px(80.)),
-            "k" | "up" => list.scroll_by(px(-80.)),
-            "d" => list.scroll_by(px(page / 2.)),
-            "u" => list.scroll_by(px(-page / 2.)),
-            "space" if shift => list.scroll_by(px(60. - page)),
-            "pageup" => list.scroll_by(px(60. - page)),
-            "space" | "pagedown" => list.scroll_by(px(page - 60.)),
-            "g" if shift => list.scroll_to_end(),
-            "end" => list.scroll_to_end(),
-            "home" => list.scroll_to(Default::default()),
-            "g" if was_g => list.scroll_to(Default::default()),
+            "j" | "down" => scroll.by(80.),
+            "k" | "up" => scroll.by(-80.),
+            "d" => scroll.by(page / 2.),
+            "u" => scroll.by(-page / 2.),
+            "space" if shift => scroll.by(60. - page),
+            "pageup" => scroll.by(60. - page),
+            "space" | "pagedown" => scroll.by(page - 60.),
+            "g" if shift || was_g => {
+                scroll.stop();
+                if shift { list.scroll_to_end() } else { list.scroll_to(Default::default()) }
+            }
+            "home" | "end" => {
+                scroll.stop();
+                if key == "end" { list.scroll_to_end() } else { list.scroll_to(Default::default()) }
+            }
             "g" => self.shelf_g = true,
             _ => return false,
         }

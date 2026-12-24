@@ -9,10 +9,10 @@ mod toolbar;
 use crate::{
     app::Flyleaf,
     books::library::Format,
-    ui::{motion::{Arrive, glide}, widgets::count},
+    ui::{motion::{Arrive, glide}, scroll::{wheel, wheel_layer}, widgets::count},
 };
 use gpui::{
-    AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, Window, div, list,
+    AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, ScrollEvent, Window, div, list,
     prelude::*, px,
 };
 
@@ -72,6 +72,10 @@ impl Flyleaf {
             self.grid_shape = (g.cols, self.shown.len());
             self.grid = ListState::new(rows + 3, ListAlignment::Top, px(600.))
                 .with_uniform_item_height(px(g.row()));
+            self.grid_scroll.stop();
+        }
+        if self.grid_scroll.tick(&self.grid, cx.reduce_motion()) {
+            window.request_animation_frame();
         }
         let stuck = self.grid.logical_scroll_top().item_ix >= 1;
         let toolbar = self.toolbar(&g, window, cx);
@@ -126,6 +130,14 @@ impl Flyleaf {
                             .flex_1()
                             .min_h_0()
                             .child(items)
+                            .child(wheel_layer(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                                let by = wheel(e);
+                                if by != 0. {
+                                    this.grid_scroll.by(by);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            })))
                             .when_some(floating, |d, bar| d.child(bar.absolute().top_0().left_0().right_0()))
                             .when(rail, |d| d.child(self.rail(&g, rail_top, cx))),
                     )

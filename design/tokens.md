@@ -139,6 +139,8 @@ Easing everywhere: cubic-bezier(0.2, 0.7, 0.2, 1).
 | continue-reading band colour change | 320ms |
 | reader chrome idle before hiding | 2600ms |
 
+Scrolling, by key or wheel, and turning pages: critically damped at 24/s, about 250ms for a tap, speed carried from one press to the next. Turns of more than two pages slide the last one only. Jumps (gg, G, marks, chapters) land at once. PDF pages that fit rest in the middle of the window; stop within 20% of that, heading for it, and after 130ms the page is nudged there at 11/s. By wheel it's 35%, and slipping off a page brings it back too, after 350ms.
+
 With reduced motion on: every duration 0, page turns jump. Nothing moves position on hover.
 
 ## Generated cover
@@ -176,6 +178,7 @@ Titles from untidy files: drop the extension, turn underscores and hyphens used 
 |---|---|
 | Reference window, minimum | 1440 x 900, 900 x 600 |
 | Title bar | 40 high; window buttons 46 x 40; takes the view's colour |
+| Logomark | the icon's two leaves at 16 high, gap 7, app name, all in the bar's ink, or `ink` over an EPUB. In a book: name and lower leaf 60%, upper leaf 32%. On hover: 80% and 44%. In the library: 100% and 55%, at once, and the bar cuts to its colour too. No hover fill, no pressed state |
 | Sidebar | 232 wide, 216 below 1180; padding 8; rows 32 high, padding 10, radius 6 |
 | Continue-reading band | 328 high, 280 when the window is under 760 high; inset 40 (28 below 1180); cover 160; gap 36; text max 620 |
 | Other open books | up to 4 covers, 92 wide, gap 16; 2 below 1180; none below 1020 |

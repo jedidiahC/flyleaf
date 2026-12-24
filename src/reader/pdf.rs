@@ -3,14 +3,14 @@ use crate::{
     app::{Flyleaf, Screen},
     books::{pdf::Opened, pixels::{self, Paper}},
     reader::timeline::RAIL,
-    ui::{motion::{Arrive, VIEW, tip, within}, theme::Mode, widgets::icon_button},
+    ui::{motion::{Arrive, VIEW, tip, within}, scroll::{Scroller, wheel, wheel_layer}, theme::Mode, widgets::icon_button},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, ListAlignment, ListOffset, ListState, RenderImage, ScrollEvent,
     SharedString, Task, Window, div, img, list, prelude::*, px, rgb,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, ops::Range, sync::Arc, time::Instant};
+use std::{collections::HashMap, ops::Range, sync::Arc, time::{Duration, Instant}};
 
 const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 3.];
 const PAGES_KEPT: usize = 12;
@@ -19,6 +19,19 @@ const SCALE: f32 = 96. / 72.;
 
 /// Between two facing pages: a fold, not a gap.
 const FOLD: f32 = 2.;
+/// Under each row, and above the first.
+const GAP: f32 = 20.;
+const EDGE: f32 = 24.;
+/// Page turns closer together than this are a key held down.
+const RIFFLE: Duration = Duration::from_millis(110);
+/// Off the middle by less than this much of the window counts as aiming for it.
+const NEARLY: f32 = 0.2;
+/// The wheel is a blunter thing: it stops short, or runs past, by more.
+const NEARLY_WHEEL: f32 = 0.35;
+/// Still for this long counts as having stopped.
+const PAUSE: Duration = Duration::from_millis(130);
+/// Longer, when the wheel has slipped off a page: slow notches in a row are someone moving on.
+const SECOND_THOUGHTS: Duration = Duration::from_millis(350);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Facing {
@@ -56,6 +69,15 @@ pub struct PdfReader {
     pub view: View,
     /// Where we last meant to go: tells the right page from the left when both are showing.
     aimed: usize,
+    /// When a page was last turned.
+    turned: Option<Instant>,
+    /// Height the pages have to sit in.
+    pane: f32,
+    /// How far down the desk we last came to rest, whether you've scrolled since, and when that stopped.
+    rested: f32,
+    roving: bool,
+    wheeled: bool,
+    quiet: Option<Instant>,
     /// Zoom the list was last measured at.
     laid_out: f32,
     /// Top page as of the last frame; the list can't be asked while it draws.
@@ -78,6 +100,12 @@ impl PdfReader {
             list: ListState::new(0, ListAlignment::Top, px(500.)),
             view,
             aimed: at,
+            turned: None,
+            pane: 0.,
+            rested: 0.,
+            roving: false,
+            wheeled: false,
+            quiet: None,
             laid_out: 0.,
             list_top: at,
             drawn: HashMap::new(),
@@ -138,12 +166,140 @@ impl PdfReader {
 
     pub fn scroll_top(&mut self, top: ListOffset) {
         self.aimed = top.item_ix.min(self.sizes.len() - 1);
-        self.list.scroll_to(ListOffset { item_ix: self.row_of(self.aimed), ..top });
+        let row = self.row_of(self.aimed);
+        self.list.scroll_to(if top.offset_in_item == px(0.) {
+            self.rest_offset(row)
+        } else {
+            ListOffset { item_ix: row, ..top }
+        });
     }
 
     pub fn turn(&mut self, by: isize) {
         let row = self.row_of(self.current()).saturating_add_signed(by).min(self.rows() - 1);
         self.go(self.pages_in(row).start);
+    }
+
+    // ---- where a page comes to rest: in the middle, if it fits ----
+
+    /// Space above and below a row's pages when they sit in the middle of the window.
+    /// None if they don't fit, or are so small that several rows show at once.
+    fn margin(&self, row: usize) -> Option<f32> {
+        let h = self.row_size(row).1 * SCALE * self.laid_out;
+        (h > 0. && h <= self.pane && h > self.pane / 2.).then(|| (self.pane - h) / 2.)
+    }
+
+    /// Room above and below a row's pages. The first and last need enough to reach the middle.
+    fn pads(&self, row: usize) -> (f32, f32) {
+        let margin = self.margin(row).unwrap_or(0.);
+        let above = if row == 0 { EDGE.max(margin) } else { 0. };
+        (above, if row + 1 == self.rows() { GAP.max(margin) } else { GAP })
+    }
+
+    fn row_tall(&self, row: usize) -> f32 {
+        let (above, below) = self.pads(row);
+        above + self.row_size(row).1 * SCALE * self.laid_out + below
+    }
+
+    fn row_top(&self, row: usize) -> f32 {
+        (0..row).map(|r| self.row_tall(r)).sum()
+    }
+
+    /// How far down the desk the window is.
+    fn depth(&self) -> f32 {
+        let top = self.list.logical_scroll_top();
+        self.row_top(top.item_ix.min(self.rows())) + top.offset_in_item.as_f32()
+    }
+
+    /// How far down the window should be to show this row at its best.
+    fn rest_depth(&self, row: usize) -> f32 {
+        let top = self.row_top(row);
+        self.margin(row).map_or(top, |m| (top + self.pads(row).0 - m).max(0.))
+    }
+
+    /// The same, as the list wants it. In the middle, a row starts below the end of the one before.
+    fn rest_offset(&self, row: usize) -> ListOffset {
+        let depth = self.rest_depth(row);
+        let (mut ix, mut top) = (row, self.row_top(row));
+        while top > depth && ix > 0 {
+            ix -= 1;
+            top -= self.row_tall(ix);
+        }
+        ListOffset { item_ix: ix, offset_in_item: px((depth - top).max(0.)) }
+    }
+
+    /// The row in the middle right now, give or take, and how far off it is.
+    fn nearest(&self) -> Option<(usize, f32)> {
+        if self.laid_out == 0. {
+            return None;
+        }
+        let depth = self.depth();
+        let top = self.list.logical_scroll_top().item_ix;
+        (top..self.rows().min(top + 4))
+            .filter(|row| self.margin(*row).is_some())
+            .map(|row| (row, self.rest_depth(row) - depth))
+            .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+    }
+
+    fn centred(&self) -> Option<usize> {
+        self.nearest().filter(|n| n.1.abs() < 1.5).map(|n| n.0)
+    }
+
+    /// Slide to a row from wherever we are.
+    fn head_for(&self, row: usize, scroll: &mut Scroller) {
+        scroll.to(row, self.rest_offset(row), self.rest_depth(row) - self.depth());
+    }
+
+    /// Stopped with a page almost in the middle? Help it the rest of the way. A key that steps off a
+    /// page means it, so that's left alone; the wheel slips, so it's brought back after a longer wait.
+    /// True while waiting to see whether you've really stopped.
+    fn nudge(&mut self, scroll: &mut Scroller) -> bool {
+        if scroll.moving() {
+            if scroll.target().is_none() {
+                (self.roving, self.wheeled) = (true, scroll.wheeled());
+            }
+            self.quiet = None;
+            return false;
+        }
+        let depth = self.depth();
+        if !std::mem::take(&mut self.roving) {
+            self.rested = depth;
+            return false;
+        }
+        let nearly = if self.wheeled { NEARLY_WHEEL } else { NEARLY };
+        let aim = self.nearest().filter(|(_, off)| (1.0..=self.pane * nearly).contains(&off.abs()));
+        let leaving = aim.is_some_and(|(_, off)| off.abs() >= (depth + off - self.rested).abs());
+        let pause = if leaving && self.wheeled { SECOND_THOUGHTS } else { PAUSE };
+        if self.quiet.get_or_insert_with(Instant::now).elapsed() < pause {
+            self.roving = true;
+            return true;
+        }
+        self.rested = depth;
+        if let Some((row, off)) = aim
+            && (self.wheeled || !leaving)
+        {
+            self.rested = depth + off;
+            scroll.nudge(row, self.rest_offset(row), off);
+        }
+        false
+    }
+
+    /// Turn pages by sliding there. Turning again on the way counts from the page you're heading for.
+    pub fn glide(&mut self, by: isize, scroll: &mut Scroller) {
+        let from = scroll.target().unwrap_or_else(|| self.row_of(self.current()));
+        let row = from.saturating_add_signed(by).min(self.rows() - 1);
+        let riffling = self.turned.replace(Instant::now()).is_some_and(|at| at.elapsed() < RIFFLE);
+        // Too fast to slide: flip, so every frame shows a whole page.
+        if riffling || self.laid_out == 0. {
+            scroll.stop();
+            return self.go(self.pages_in(row).start);
+        }
+        // Far off, skip to its neighbour and slide the last page only.
+        let here = self.row_of(self.current());
+        if row.abs_diff(here) > 2 {
+            self.go(self.pages_in(if row > here { row - 1 } else { row + 1 }).start);
+            scroll.settle(1.);
+        }
+        self.head_for(row, scroll);
     }
 
     /// Put away while another tab is in front: keep only the pages you'd see first.
@@ -159,6 +315,9 @@ impl PdfReader {
     }
 
     pub fn current(&self) -> usize {
+        if let Some(row) = self.centred() {
+            return if self.row_of(self.aimed) == row { self.aimed } else { self.pages_in(row).start };
+        }
         let top = self.list.logical_scroll_top();
         // Past the middle of a page, you're reading the next one.
         let last = self.rows() - 1;
@@ -200,22 +359,51 @@ impl Flyleaf {
 
     pub fn pdf_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let timeline = self.timeline(window, cx);
-        let plugins = self.plugin_buttons(t.desk_ink, t.desk_line, cx);
-        let Some(r) = self.pdf() else { return div().into_any_element() };
+        let Screen::Pdf(r) = &mut self.screen else { return div().into_any_element() };
         let scale = r.scale(window);
-        if scale != r.laid_out {
+        let pane = window.viewport_size().height.as_f32() - 92.;
+        let was = r.laid_out;
+        if scale != was || pane != r.pane {
             // Keep the same spot on the page under your eyes while the size changes.
             let mut top = r.list.logical_scroll_top();
-            if r.laid_out > 0. {
-                top.offset_in_item = top.offset_in_item * (scale / r.laid_out);
+            let page = r.current();
+            let whole = was == 0. || r.view.zoom == Zoom::Page || r.centred().is_some();
+            if was > 0. {
+                top.offset_in_item = top.offset_in_item * (scale / was);
             }
-            let typical = r.sizes[0].1 * SCALE * scale + 20.;
+            let typical = r.sizes[0].1 * SCALE * scale + GAP;
             r.list = ListState::new(r.rows(), ListAlignment::Top, px(500.))
                 .with_uniform_item_height(px(typical));
             r.list.scroll_to(top);
-            r.laid_out = scale;
+            (r.laid_out, r.pane) = (scale, pane);
+            let scroll = &mut self.nav.scroll;
+            if was == 0. {
+                scroll.stop();
+            } else {
+                scroll.settle(scale / was);
+            }
+            if let Some(row) = scroll.target() {
+                if scroll.nudging() {
+                    scroll.stop();
+                    r.go(r.pages_in(row).start);
+                } else {
+                    r.head_for(row, scroll);
+                }
+            } else if whole && !scroll.moving() {
+                r.go(page);
+            }
         }
+        self.glide_on(window, cx);
+        // Nothing moves on its own when Windows asks for stillness.
+        if !cx.reduce_motion()
+            && let Screen::Pdf(r) = &mut self.screen
+            && (r.nudge(&mut self.nav.scroll) || self.nav.scroll.moving())
+        {
+            window.request_animation_frame();
+        }
+        let timeline = self.timeline(window, cx);
+        let plugins = self.plugin_buttons(t.desk_ink, t.desk_line, cx);
+        let Some(r) = self.pdf() else { return div().into_any_element() };
         let (page, pages) = (r.current(), r.sizes.len());
         r.list_top = page;
         let showing = r.pages_in(r.row_of(page));
@@ -363,15 +551,21 @@ impl Flyleaf {
                     .min_w_0()
                     .h_full()
                     .overflow_x_scroll()
-                    .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
-                        if e.modifiers.control {
-                            let up = e.delta.pixel_delta(px(20.)).y > px(0.);
-                            this.pdf_key(if up { "+" } else { "-" }, false, w, cx);
+                    .child(div().relative().h_full().w(px(pane.max(widest))).child(pages_list).child(wheel_layer(
+                        cx.listener(|this, e: &ScrollEvent, w, cx| {
+                            let by = wheel(e);
+                            if by == 0. {
+                                return;
+                            }
+                            if e.modifiers.control {
+                                this.pdf_key(if by < 0. { "+" } else { "-" }, false, w, cx);
+                            } else {
+                                this.nav.scroll.by_wheel(by);
+                            }
                             cx.stop_propagation();
                             cx.notify();
-                        }
-                    }))
-                    .child(div().h_full().w(px(pane.max(widest))).child(pages_list)),
+                        }),
+                    ))),
                 )
                 .child(timeline),
             )
@@ -380,6 +574,7 @@ impl Flyleaf {
 
     fn pdf_row(&mut self, row: usize, scale: f32, device: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.pdf() else { return div().into_any_element() };
+        let (above, below) = r.pads(row);
         let pages = r.pages_in(row);
         let sheets: Vec<_> = pages.map(|p| self.pdf_page(p, scale, device, cx)).collect();
         div()
@@ -388,8 +583,8 @@ impl Flyleaf {
             .justify_center()
             .items_start()
             .gap(px(FOLD))
-            .pt(px(if row == 0 { 24. } else { 0. }))
-            .pb(px(20.))
+            .pt(px(above))
+            .pb(px(below))
             .children(sheets)
             .into_any_element()
     }
@@ -484,17 +679,28 @@ impl Flyleaf {
             .into_any_element()
     }
 
-    pub fn pdf_key(&mut self, key: &str, shift: bool, window: &mut Window, _cx: &mut Context<Self>) -> bool {
+    pub fn pdf_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let screen = window.viewport_size().height.as_f32() - 92.;
+        match key {
+            "space" => self.nav.scroll.by(if shift { -1. } else { 1. } * (screen - 60.)),
+            "down" => self.nav.scroll.by(80.),
+            "up" => self.nav.scroll.by(-80.),
+            "pagedown" | "right" => self.turn(1, screen, cx.reduce_motion()),
+            "pageup" | "left" => self.turn(-1, screen, cx.reduce_motion()),
+            _ => return self.pdf_set(key, shift, window),
+        }
+        true
+    }
+
+    /// The keys that go to an end, or change how the pages are set out.
+    fn pdf_set(&mut self, key: &str, shift: bool, window: &Window) -> bool {
+        if matches!(key, "home" | "end") {
+            self.nav.scroll.stop();
+        }
         let Some(r) = self.pdf() else { return false };
         let scale = r.scale(window);
         let before = r.view;
         match key {
-            "space" => r.list.scroll_by(px(if shift { -1. } else { 1. } * (screen - 60.))),
-            "down" => r.list.scroll_by(px(80.)),
-            "up" => r.list.scroll_by(px(-80.)),
-            "pagedown" | "right" => r.turn(1),
-            "pageup" | "left" => r.turn(-1),
             "home" => r.go(0),
             "end" => r.go(usize::MAX),
             "w" => r.view.zoom = Zoom::Width,
@@ -551,5 +757,87 @@ mod tests {
         r.set_facing(Facing::Pairs);
         assert_eq!((r.rows(), r.pages_in(1)), (3, 2..4));
         assert_eq!(PdfReader::new(pdf(1), 9, view(Facing::Pairs)).pages_in(0), 0..1);
+    }
+
+    #[test]
+    fn turning_again_counts_from_where_you_were_heading() {
+        let pdf = Opened { sizes: vec![(400., 600.); 40], outline: Vec::new() };
+        let mut r = PdfReader::new(pdf, 0, View::default());
+        r.laid_out = 1.;
+        let mut scroll = Scroller::default();
+        r.glide(1, &mut scroll);
+        r.turned = None;
+        r.glide(1, &mut scroll);
+        assert_eq!((r.current(), scroll.target()), (0, Some(2)));
+        // Too far to slide the whole way: start from next door.
+        r.turned = None;
+        r.glide(20, &mut scroll);
+        assert_eq!((r.current(), scroll.target()), (21, Some(22)));
+        // Held down: straight there, still counting from where it was going.
+        r.glide(1, &mut scroll);
+        assert_eq!((r.current(), scroll.target()), (23, None));
+        r.turned = None;
+        r.glide(isize::MAX, &mut scroll);
+        assert_eq!(scroll.target(), Some(39));
+    }
+
+    /// Scroll as far as asked, wait, and say which row it was nudged to.
+    fn wander(r: &mut PdfReader, by: f32, wheel: bool) -> Option<usize> {
+        let mut scroll = Scroller::default();
+        r.nudge(&mut scroll);
+        if wheel { scroll.by_wheel(by) } else { scroll.by(by) }
+        r.nudge(&mut scroll);
+        scroll.stop();
+        r.list.scroll_by(px(by));
+        assert!(r.nudge(&mut scroll));
+        r.quiet = Instant::now().checked_sub(SECOND_THOUGHTS);
+        r.nudge(&mut scroll);
+        scroll.target()
+    }
+
+    #[test]
+    fn pages_settle_in_the_middle() {
+        let mut r = PdfReader::new(Opened { sizes: vec![(400., 600.); 9], outline: Vec::new() }, 0, View::default());
+        // Pages 800 tall in a window of 900: 50 above and below.
+        (r.laid_out, r.pane) = (1., 900.);
+        r.list = ListState::new(9, ListAlignment::Top, px(500.)).with_uniform_item_height(px(820.));
+        for page in 0..9 {
+            r.go(page);
+            assert_eq!((r.current(), r.centred()), (page, Some(page)));
+        }
+        r.go(3);
+        let top = r.list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (2, px(770.)));
+        // Setting off isn't aiming, however small the step.
+        assert_eq!(wander(&mut r, 80., false), None);
+        assert_eq!(wander(&mut r, 80., false), None);
+        // Nearly at the next one, short of it or just past.
+        assert_eq!(wander(&mut r, 560., false), Some(4));
+        r.go(3);
+        assert_eq!(wander(&mut r, 900., false), Some(4));
+        r.go(3);
+        assert_eq!(wander(&mut r, 400., false), None);
+        // The wheel is caught from further out, short or past, up or down, and brought back if it
+        // slips off a page. Halfway between two, it's left alone.
+        for (by, key, wheel) in [
+            (560., None, Some(4)),
+            (1080., None, Some(4)),
+            (-560., None, Some(2)),
+            (-1080., None, Some(2)),
+            (60., None, Some(3)),
+            (300., None, Some(3)),
+            (-300., None, Some(3)),
+            (400., None, None),
+        ] {
+            for (wheeled, expect) in [(false, key), (true, wheel)] {
+                r.go(3);
+                assert_eq!(wander(&mut r, by, wheeled), expect, "{by} {wheeled}");
+            }
+        }
+        // Too tall to fit: tops line up as before, and nothing is nudged.
+        r.pane = 700.;
+        r.go(3);
+        assert_eq!(r.list.logical_scroll_top().item_ix, 3);
+        assert_eq!(wander(&mut r, 780., false), None);
     }
 }

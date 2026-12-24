@@ -3,5 +3,6 @@ pub mod cover;
 pub mod input;
 pub mod motion;
 mod palette;
+pub mod scroll;
 pub mod theme;
 pub mod widgets;

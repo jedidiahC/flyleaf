@@ -2,7 +2,7 @@
 use crate::{
     app::{Flyleaf, Screen},
     books::pixels,
-    ui::{motion::{Arrive, POPOVER, glide}, theme::{Mode, Tint, bar}, widgets::sheet},
+    ui::{motion::{Arrive, POPOVER, glide}, scroll::{Scroller, wheel}, theme::{Mode, Tint, bar}, widgets::sheet},
 };
 use gpui::{
     AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, ListState,
@@ -24,6 +24,7 @@ pub struct Nav {
     count: String,
     /// First half of a two-key command: `g`, `m` or `'`.
     prefix: Option<char>,
+    pub scroll: Scroller,
     pub back: Vec<ListOffset>,
     forward: Vec<ListOffset>,
     pub contents: bool,
@@ -131,10 +132,20 @@ impl Flyleaf {
     }
 
     fn scroll_top(&mut self, top: ListOffset) {
+        self.nav.scroll.stop();
         match &mut self.screen {
             Screen::Pdf(r) => r.scroll_top(top),
             Screen::Epub(r) => r.list.scroll_to(top),
             _ => {}
+        }
+    }
+
+    /// Carry on with any scrolling under way. Once a frame, before the page is drawn.
+    pub fn glide_on(&mut self, window: &Window, cx: &Context<Self>) {
+        if let Some(list) = self.reader_list()
+            && self.nav.scroll.tick(&list, cx.reduce_motion())
+        {
+            window.request_animation_frame();
         }
     }
 
@@ -219,7 +230,8 @@ impl Flyleaf {
         self.nav.count.clear();
         let n = count.unwrap_or(1).max(1);
         let page = (window.viewport_size().height.as_f32() - 92.).max(100.);
-        let scroll = |by: f32| list.scroll_by(px(by * n as f32));
+        let still = cx.reduce_motion();
+        let mut scroll = |by: f32| self.nav.scroll.by(by * n as f32);
 
         match (key, ctrl) {
             ("d", _) => scroll(page / 2.),
@@ -231,10 +243,10 @@ impl Flyleaf {
             ("o", true) => self.retrace(true),
             ("i", true) => self.retrace(false),
             (_, true) => return false,
-            ("j", _) if shift => self.turn(n as isize, page),
-            ("k", _) if shift => self.turn(-(n as isize), page),
-            ("l", _) => self.turn(n as isize, page),
-            ("h", _) => self.turn(-(n as isize), page),
+            ("j", _) if shift => self.turn(n as isize, page, still),
+            ("k", _) if shift => self.turn(-(n as isize), page, still),
+            ("l", _) => self.turn(n as isize, page, still),
+            ("h", _) => self.turn(-(n as isize), page, still),
             ("j", _) => scroll(80.),
             ("k", _) => scroll(-80.),
             ("g", _) if shift => match count {
@@ -264,10 +276,11 @@ impl Flyleaf {
     }
 
     /// PDFs turn real pages; EPUBs turn screenfuls.
-    fn turn(&mut self, by: isize, page: f32) {
+    pub fn turn(&mut self, by: isize, page: f32, still: bool) {
         match &mut self.screen {
-            Screen::Pdf(r) => r.turn(by),
-            Screen::Epub(r) => r.list.scroll_by(px(by as f32 * (page - 60.))),
+            Screen::Pdf(r) if still => r.turn(by),
+            Screen::Pdf(r) => r.glide(by, &mut self.nav.scroll),
+            Screen::Epub(_) => self.nav.scroll.by(by as f32 * (page - 60.)),
             _ => {}
         }
     }
@@ -439,10 +452,8 @@ impl Flyleaf {
                         }),
                     )
                     .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
-                        if let Some(list) = this.reader_list() {
-                            list.scroll_by(-e.delta.pixel_delta(px(20.)).y);
-                            cx.notify();
-                        }
+                        this.nav.scroll.by_wheel(wheel(e));
+                        cx.notify();
                     })),
             )
             // Last, so it sits above the page.

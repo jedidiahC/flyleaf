@@ -9,11 +9,35 @@ use gpui::{Context, ListOffset, Window, px};
 impl Flyleaf {
     /// Bring a row to just under the toolbar.
     pub fn scroll_to_row(&mut self, row: usize, row_h: f32) {
-        self.grid.scroll_to(if row == 0 {
-            ListOffset { item_ix: 1, offset_in_item: px(0.) }
-        } else {
-            ListOffset { item_ix: row + 1, offset_in_item: px(row_h - TOOLBAR) }
-        });
+        let place = |row: usize| {
+            if row == 0 {
+                ListOffset { item_ix: 1, offset_in_item: px(0.) }
+            } else {
+                ListOffset { item_ix: row + 1, offset_in_item: px(row_h - TOOLBAR) }
+            }
+        };
+        // Down from the bottom of the band, whose height only the list knows.
+        let depth = |at: ListOffset| {
+            let into = at.offset_in_item.as_f32();
+            match at.item_ix {
+                0 => self.grid.bounds_for_item(0).map(|b| into - b.size.height.as_f32()),
+                1 => Some(into),
+                ix => Some(TOOLBAR + (ix - 2) as f32 * row_h + into),
+            }
+        };
+        let to = row as f32 * row_h;
+        let Some(mut from) = depth(self.grid.logical_scroll_top()) else {
+            self.grid_scroll.stop();
+            return self.grid.scroll_to(place(row));
+        };
+        // From one end of the shelf to the other, skip most of the way and slide the last stretch.
+        if (to - from).abs() > row_h * 5. {
+            let near = if to > from { row - 2 } else { row + 2 };
+            self.grid.scroll_to(place(near));
+            self.grid_scroll.settle(1.);
+            from = near as f32 * row_h;
+        }
+        self.grid_scroll.to(row, place(row), to - from);
     }
 
     pub fn library_key(

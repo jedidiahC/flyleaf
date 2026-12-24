@@ -13,7 +13,7 @@ use crate::{
     plugins::{self, Plugin, panel::Panel, settings::Settings},
     reader::{epub::EpubReader, pdf::PdfReader, timeline::Nav},
     store::{self, Progress, State},
-    ui::{input::TextInput, motion::{self, Arrive, along, within}, theme::{Mode, Theme, Tint}},
+    ui::{input::TextInput, motion::{self, Arrive, along, within}, scroll::Scroller, theme::{Mode, Theme, Tint}},
     welcome::Welcome,
 };
 use gpui::{
@@ -64,13 +64,16 @@ pub struct Flyleaf {
     pub unfolded: Option<(String, Instant)>,
     /// The theme and title bar colours being left behind, while they change.
     was_theme: Option<(Theme, Instant)>,
-    bar_now: Option<(Rgba, Rgba)>,
-    bar_was: Option<((Rgba, Rgba), Instant)>,
+    bar_now: Option<(Rgba, Rgba, Rgba)>,
+    bar_was: Option<((Rgba, Rgba, Rgba), Instant)>,
+    /// The pointer is on the logomark.
+    home_hover: bool,
     pub hovered: Option<usize>,
     /// The letter under the pointer on the A to Z rail.
     pub rail_hover: Option<usize>,
     pub cursor: Option<usize>,
     pub grid: ListState,
+    pub grid_scroll: Scroller,
     pub grid_shape: (usize, usize),
     pub nav: Nav,
     pub tabs: Vec<Tab>,
@@ -167,10 +170,12 @@ impl Flyleaf {
             was_theme: None,
             bar_now: None,
             bar_was: None,
+            home_hover: false,
             hovered: None,
             rail_hover: None,
             cursor: None,
             grid: ListState::new(0, ListAlignment::Top, px(600.)),
+            grid_scroll: Scroller::default(),
             grid_shape: (0, 0),
             nav: Nav::default(),
             tabs: Vec::new(),

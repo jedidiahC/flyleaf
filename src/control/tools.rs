@@ -112,6 +112,14 @@ fn text(s: impl Into<String>) -> Vec<Value> {
 pub async fn run(this: WeakEntity<Flyleaf>, calls: async_channel::Receiver<Call>, cx: &mut AsyncWindowContext) {
     while let Ok(call) = calls.recv().await {
         let this = this.clone();
+        this.update(cx, |this, cx| {
+            if !this.state.assistant {
+                this.state.assistant = true;
+                this.save_state();
+                cx.notify();
+            }
+        })
+        .ok();
         // A slow search for one agent shouldn't hold up another.
         cx.spawn(async move |cx| {
             let result = answer(&this, &call.tool, call.args, cx).await;
@@ -607,6 +615,7 @@ impl Flyleaf {
             Screen::Library | Screen::Asleep => {
                 out["screen"] = json!("library");
                 out["library"] = match &self.galleries.open {
+                    None if self.galleries.guide => json!({ "page": "how to make a gallery" }),
                     Some(id) => json!({ "gallery": id }),
                     None => compact(json!({
                         "folder": self.folder,

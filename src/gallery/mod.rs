@@ -1,4 +1,5 @@
 //! Galleries: library pages put together from sections. Agents compose them, flyleaf draws them.
+mod guide;
 mod view;
 
 use crate::{
@@ -155,6 +156,10 @@ struct Shown {
 pub struct Galleries {
     pub all: Vec<Gallery>,
     pub open: Option<String>,
+    /// The page about galleries is on show instead of one.
+    pub guide: bool,
+    /// The words last copied from it.
+    copied: Option<usize>,
     shown: Vec<Vec<Shown>>,
     expanded: HashSet<usize>,
     removing: bool,
@@ -174,6 +179,8 @@ impl Galleries {
         Self {
             all: all.unwrap_or_default(),
             open: None,
+            guide: false,
+            copied: None,
             shown: Vec::new(),
             expanded: HashSet::new(),
             removing: false,
@@ -294,6 +301,8 @@ impl Flyleaf {
             self.galleries.expanded.clear();
             self.galleries.shape = None;
         }
+        self.galleries.guide = false;
+        self.galleries.copied = None;
         self.galleries.removing = false;
         self.hovered = None;
         self.cursor = None;

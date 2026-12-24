@@ -40,7 +40,8 @@ impl Flyleaf {
                 .text_color(if on { t.sel_ink } else { t.ink3 })
                 .child(commas(n))
         };
-        let browsing = self.galleries.open.is_none();
+        let guide = self.galleries.guide;
+        let browsing = self.galleries.open.is_none() && !guide;
         let galleries = self.galleries.all.iter().enumerate().map(|(i, g)| {
             let on = self.galleries.open.as_ref() == Some(&g.id);
             let id = g.id.clone();
@@ -63,6 +64,18 @@ impl Flyleaf {
                     cx.notify();
                 }))
         });
+        // Always here, so you can find out about galleries before you have one.
+        let new_gallery = row(self.folders.len() + 2, guide)
+            .gap(px(10.))
+            .when(!guide, |d| d.text_color(t.ink2))
+            .child(
+                div().flex_none().w(px(12.)).font_family("Segoe Fluent Icons").text_size(px(12.)).child("\u{E710}"),
+            )
+            .child(div().min_w_0().truncate().child("New gallery"))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.show_guide();
+                cx.notify();
+            }));
         let label = |s: &'static str| {
             div().flex_none().px(px(10.)).pt(px(16.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child(s)
         };
@@ -154,7 +167,9 @@ impl Flyleaf {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .when(!self.galleries.all.is_empty(), |d| d.child(label("Galleries")).children(galleries))
+                    .child(label("Galleries"))
+                    .children(galleries)
+                    .child(new_gallery)
                     .child(label("Folders"))
                     .children(folders),
             )

@@ -184,6 +184,7 @@ Titles from untidy files: drop the extension, turn underscores and hyphens used 
 | Other open books | up to 4 covers, 92 wide, gap 16; 2 below 1180; none below 1020 |
 | Toolbar | 72 high, sticks to the top of the scroll area; controls 36 high; search 240 (190, then 150) |
 | Status bar | 40 high, 1px top line; level with the sidebar's last row |
+| Galleries in the sidebar | always there, above Folders. The last row is New gallery, which opens the page on connecting an assistant and asking for one |
 | Sidebar footer | one row: Settings, and a button that changes the light. Everything else you can set is in the Settings sheet, 460 wide, opening beside it |
 | Band message | radius 8, padding 14 x 18, margin 40 |
 

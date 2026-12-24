@@ -46,6 +46,8 @@ pub struct State {
     pub open_folders: BTreeSet<String>,
     /// Plugins you've turned on. None are to begin with.
     pub plugins: BTreeSet<String>,
+    /// An assistant has called at least once.
+    pub assistant: bool,
 }
 
 pub fn load<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {

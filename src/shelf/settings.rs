@@ -1,4 +1,4 @@
-//! The Settings sheet: the light, and turning plugins on and off.
+//! The Settings sheet: the light, connecting an assistant, and turning plugins on and off.
 use crate::{
     app::Flyleaf,
     plugins,
@@ -88,6 +88,41 @@ impl Flyleaf {
         let label = |s: &'static str| {
             div().px(px(12.)).pt(px(12.)).pb(px(4.)).text_size(px(13.)).text_color(t.ink3).child(s)
         };
+        let assistant = div()
+            .id("assistant")
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .p(px(12.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.hover))
+            .child(div().flex_none().font_family("Segoe Fluent Icons").text_size(px(18.)).child("\u{E8F2}"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Connect an assistant"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(t.ink2)
+                            .child("Let Claude, or any app that uses MCP, read along with you and build galleries."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .font_family("Segoe Fluent Icons")
+                    .text_size(px(12.))
+                    .text_color(t.ink3)
+                    .child("\u{E76C}"),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.managing = false;
+                this.show_guide();
+                cx.notify();
+            }));
         let size = window.viewport_size();
         let close = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.managing = false;
@@ -114,6 +149,8 @@ impl Flyleaf {
                         .child(div().px(px(12.)).pt(px(12.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Settings"))
                         .child(label("Light"))
                         .child(div().px(px(12.)).pb(px(8.)).child(self.light_switch(cx)))
+                        .child(label("Assistants"))
+                        .child(assistant)
                         .child(label("Plugins"))
                         .children(rows)
                         .when(none, |d| d.child(div().px(px(12.)).pb(px(8.)).text_color(t.ink2).child("None here yet.")))

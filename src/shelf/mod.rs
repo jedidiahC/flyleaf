@@ -58,7 +58,12 @@ impl Flyleaf {
         }
 
         let g = self.grid(window);
-        if let Some(page) = self.gallery_view(g.inset, g.cols, g.cover, window, cx) {
+        let page = if self.galleries.guide {
+            Some(self.guide_view(g.inset, window, cx))
+        } else {
+            self.gallery_view(g.inset, g.cols, g.cover, window, cx)
+        };
+        if let Some(page) = page {
             return div()
                 .size_full()
                 .flex()

@@ -56,10 +56,10 @@ impl Flyleaf {
             None => 0,
             Some(c) => c.saturating_add_signed(d).min(last),
         };
-        if self.galleries.open.is_some() {
+        if self.galleries.open.is_some() || self.galleries.guide {
             let find = key == "/" || (ctrl && matches!(key, "k" | "f"));
             if !find && key != "escape" {
-                return !ctrl && self.gallery_key(key, shift, was_g, window);
+                return !ctrl && !self.galleries.guide && self.gallery_key(key, shift, was_g, window);
             }
             self.show_gallery(None);
             if !find {

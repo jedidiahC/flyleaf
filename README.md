@@ -75,6 +75,8 @@ It can't touch the book files.
 claude mcp add --scope user flyleaf -- <where you put it>\flyleaf-mcp.exe
 ```
 
+**New gallery**, in the library's sidebar, has this command with your own path filled in, ready to copy.
+
 Other MCP clients take the same path as their command. It controls the window you have open, or opens one. The app listens
 on 127.0.0.1 only, with a new token each run.
 

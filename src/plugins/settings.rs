@@ -4,7 +4,7 @@ use crate::{
     app::Flyleaf,
     plugins::{self, Field, Kind, Reply},
     store,
-    ui::{input::TextInput, motion::tip, widgets::icon_button},
+    ui::{icons, input::TextInput, motion::tip, widgets::icon_button},
 };
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -235,7 +235,7 @@ impl Flyleaf {
                 )
                 .when(chosen, |d| {
                     d.child(
-                        icon_button(SharedString::from(format!("unpick-{id}-{n}")), "\u{E711}", t.ink3, t.hover)
+                        icon_button(SharedString::from(format!("unpick-{id}-{n}")), icons::CLOSE, t.ink3, t.hover)
                             .size(px(26.))
                             .text_size(px(11.))
                             .tooltip(tip("Use the default", "", t))

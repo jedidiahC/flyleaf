@@ -2,7 +2,7 @@
 use crate::{
     app::Flyleaf,
     plugins,
-    ui::{motion::{Arrive, POPOVER}, widgets::sheet},
+    ui::{icons, motion::{Arrive, POPOVER}, widgets::sheet},
 };
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window, div, prelude::*, px};
 
@@ -45,9 +45,9 @@ impl Flyleaf {
             .enumerate()
             .map(|(i, p)| {
                 let on = self.state.plugins.contains(&p.id);
-                let (name, about, icon) = match &p.manifest {
-                    Ok(m) => (m.name.clone(), m.about.clone(), m.icon.clone()),
-                    Err(why) => (p.id.clone(), why.clone(), "\u{E7BA}".into()),
+                let (name, about, (font, icon)) = match &p.manifest {
+                    Ok(m) => (m.name.clone(), m.about.clone(), icons::from_plugin(&m.icon)),
+                    Err(why) => (p.id.clone(), why.clone(), (icons::FONT, icons::WARNING.into())),
                 };
                 let more = p.manifest.as_ref().ok().filter(|_| on).map(|m| self.settings_view(&p.id, m.key, cx));
                 let id = p.id.clone();
@@ -68,7 +68,7 @@ impl Flyleaf {
                     .gap(px(14.))
                     .p(px(12.))
                     .rounded(px(6.))
-                    .child(div().flex_none().font_family("Segoe Fluent Icons").text_size(px(18.)).child(icon))
+                    .child(div().flex_none().font_family(font).text_size(px(18.)).child(icon))
                     .child(
                         div()
                             .flex_1()
@@ -97,7 +97,7 @@ impl Flyleaf {
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|s| s.bg(t.hover))
-            .child(div().flex_none().font_family("Segoe Fluent Icons").text_size(px(18.)).child("\u{E8F2}"))
+            .child(div().flex_none().font_family(icons::FONT).text_size(px(18.)).child(icons::CHAT))
             .child(
                 div()
                     .flex_1()
@@ -113,10 +113,10 @@ impl Flyleaf {
             .child(
                 div()
                     .flex_none()
-                    .font_family("Segoe Fluent Icons")
+                    .font_family(icons::FONT)
                     .text_size(px(12.))
                     .text_color(t.ink3)
-                    .child("\u{E76C}"),
+                    .child(icons::RIGHT),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.managing = false;
@@ -159,7 +159,7 @@ impl Flyleaf {
                                 .p(px(12.))
                                 .text_size(px(13.))
                                 .text_color(t.ink3)
-                                .child("Plugins are programs that run on this PC, so only turn on ones you trust.")
+                                .child(format!("Plugins are programs that run on this {}, so only turn on ones you trust.", platform::COMPUTER))
                                 .child(
                                     div().flex().child(
                                         div()

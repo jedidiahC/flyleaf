@@ -1,5 +1,5 @@
 //! Scrolling that glides. Keys and the wheel say how far; this gets there over the next few frames.
-use gpui::{App, Div, ListOffset, ListState, ScrollEvent, Window, div, prelude::*, px};
+use gpui::{App, Div, ListOffset, ListState, ScrollDelta, ScrollEvent, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
 
 /// How eagerly it closes the gap, per second. A tap settles in about a quarter of a second.
@@ -30,6 +30,8 @@ pub struct Scroller {
     gentle: bool,
     /// The wheel asked last, not a key.
     wheeled: bool,
+    /// Fingers on a trackpad asked last. They're already smooth, so gliding would only trail behind.
+    fingers: bool,
 }
 
 impl Scroller {
@@ -42,12 +44,36 @@ impl Scroller {
         self.land = None;
         self.target = None;
         self.wheeled = false;
+        if std::mem::take(&mut self.fingers) {
+            self.left = 0.;
+        }
         self.left += distance;
+    }
+
+    /// Follow the wheel or the trackpad. False if it's only going sideways.
+    pub fn wheel(&mut self, e: &ScrollEvent) -> bool {
+        let distance = wheel(e);
+        if distance == 0. {
+            return false;
+        }
+        match e.delta {
+            ScrollDelta::Lines(_) => self.by_wheel(distance),
+            ScrollDelta::Pixels(_) => self.by_fingers(distance),
+        }
+        true
     }
 
     pub fn by_wheel(&mut self, distance: f32) {
         self.by(distance);
         self.wheeled = true;
+    }
+
+    fn by_fingers(&mut self, distance: f32) {
+        // Several can arrive between frames. A glide already under way gives in to them.
+        let waiting = if self.fingers { self.left } else { 0. };
+        self.stop();
+        self.left = waiting + distance;
+        self.fingers = true;
     }
 
     pub fn wheeled(&self) -> bool {
@@ -57,6 +83,7 @@ impl Scroller {
     pub fn to(&mut self, target: usize, land: ListOffset, distance: f32) {
         self.set_off();
         self.gentle = false;
+        self.fingers = false;
         self.target = Some(target);
         self.land = Some(land);
         self.left = distance;
@@ -133,6 +160,12 @@ impl Scroller {
         let stuck = self.seen.is_some_and(|s| {
             s.item_ix == here.item_ix && (s.offset_in_item - here.offset_in_item).as_f32().abs() < 0.5
         });
+        if self.fingers {
+            let moved = self.left.clamp(-STRIDE, STRIDE);
+            list.scroll_by(px(moved));
+            self.left -= moved;
+            return self.left != 0.;
+        }
         if still && self.land.is_none() {
             list.scroll_by(px(self.left));
         }
@@ -159,8 +192,17 @@ impl Scroller {
 }
 
 /// How far a turn of the wheel asks to go. Zero when it's sideways.
-pub fn wheel(e: &ScrollEvent) -> f32 {
+fn wheel(e: &ScrollEvent) -> f32 {
     -e.delta.pixel_delta(px(20.)).y.as_f32()
+}
+
+/// The same as zoom: a click of the wheel is a step, and a trackpad works up to one.
+pub fn wheel_zoom(e: &ScrollEvent) -> f32 {
+    match e.delta {
+        ScrollDelta::Lines(by) if by.y == 0. => 0.,
+        ScrollDelta::Lines(by) => by.y.signum(),
+        ScrollDelta::Pixels(by) => by.y.as_f32() / 60.,
+    }
 }
 
 /// Lies over a list, inside something `relative`, and hears the wheel before the list can jump.
@@ -211,6 +253,23 @@ mod tests {
         let cruising = &steps[60..];
         let (lo, hi) = cruising.iter().fold((f32::MAX, 0f32), |(l, h), m| (l.min(*m), h.max(*m)));
         assert!(hi - lo < 10., "{lo} to {hi}");
+    }
+
+    #[test]
+    fn fingers_are_followed_exactly() {
+        let list = ListState::new(100, gpui::ListAlignment::Top, px(500.)).with_uniform_item_height(px(50.));
+        let mut s = Scroller::default();
+        s.by(900.);
+        s.by_fingers(30.);
+        s.by_fingers(12.);
+        assert!(!s.tick(&list, false) && !s.moving());
+        let top = list.logical_scroll_top();
+        assert_eq!(top.item_ix as f32 * 50. + top.offset_in_item.as_f32(), 42.);
+        // More than a frame's worth is spread out, and a key starts afresh.
+        s.by_fingers(STRIDE + 10.);
+        assert!(s.tick(&list, false));
+        s.by(80.);
+        assert_eq!(s.left, 80.);
     }
 
     #[test]

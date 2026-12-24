@@ -11,12 +11,11 @@ pub fn data_dir() -> PathBuf {
 }
 
 fn homes() -> (PathBuf, PathBuf) {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = crate::os::app_data().unwrap_or_else(std::env::temp_dir);
     (base.join("flyleaf"), base.join("folio"))
 }
 
 /// The app was called folio until December 2026. Bring its reading places along, once.
-#[allow(dead_code)] // Only the app moves things; the MCP server just looks.
 pub fn move_in() {
     let (new, old) = homes();
     if std::env::var_os("FLYLEAF_DATA").is_none()

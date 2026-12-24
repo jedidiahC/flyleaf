@@ -1,6 +1,7 @@
 //! The window: what it holds, the keys, and which screen is on show.
 mod catalog;
 pub mod covers;
+pub mod frame;
 pub mod opening;
 pub mod tabs;
 mod title_bar;
@@ -119,7 +120,7 @@ impl Flyleaf {
             state.font_size = 20.;
         }
         if state.theme.is_empty() {
-            // Start in whatever light Windows is already using.
+            // Start in whatever light the system is already using.
             use gpui::WindowAppearance::{Dark, VibrantDark};
             let dark = matches!(window.appearance(), Dark | VibrantDark);
             state.theme = if dark { Mode::Night } else { Mode::Day }.name().into();
@@ -132,6 +133,7 @@ impl Flyleaf {
             cx.observe(&search, |this, _, cx| this.refilter(cx)),
             cx.on_app_quit(|this, _| {
                 this.remember_place();
+                control::close();
                 async {}
             }),
         ];
@@ -264,7 +266,9 @@ impl Flyleaf {
             window.toggle_fullscreen();
             return;
         }
-        if m.alt || m.platform {
+        // Shortcuts are on Cmd on a Mac and Ctrl on Windows. The Vim keys are on Ctrl on both.
+        let command = m.secondary(cx);
+        if m.alt || (m.platform && !command) {
             return;
         }
         if self.tab_key(e, window, cx) {
@@ -288,9 +292,13 @@ impl Flyleaf {
             }
             return;
         }
+        // Cmd isn't Ctrl to the readers, and `d` with Cmd held isn't `d`. All they want it for is zooming.
+        if m.platform && !matches!(self.screen, Screen::Library) && !matches!(k.key.as_str(), "+" | "=" | "-") {
+            return;
+        }
         let handled = match &self.screen {
             Screen::Library if self.welcome.is_some() => self.welcome_key(&k.key, window, cx),
-            Screen::Library => self.library_key(&k.key, m.control, m.shift, typing, window, cx),
+            Screen::Library => self.library_key(&k.key, command || m.control, m.shift, typing, window, cx),
             Screen::Pdf(_) => {
                 self.reader_key(e, window, cx)
                     || self.pdf_key(&k.key, m.shift, window, cx)

@@ -707,6 +707,11 @@ impl Focusable for TextInput {
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some("TextInput");
+    macro_rules! command {
+        ($key:literal) => {
+            if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+        };
+    }
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("delete", Delete, c),
@@ -714,11 +719,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, c),
         KeyBinding::new("shift-left", SelectLeft, c),
         KeyBinding::new("shift-right", SelectRight, c),
-        KeyBinding::new("ctrl-a", SelectAll, c),
-        KeyBinding::new("ctrl-v", Paste, c),
-        KeyBinding::new("ctrl-c", Copy, c),
-        KeyBinding::new("ctrl-x", Cut, c),
+        KeyBinding::new(command!("a"), SelectAll, c),
+        KeyBinding::new(command!("v"), Paste, c),
+        KeyBinding::new(command!("c"), Copy, c),
+        KeyBinding::new(command!("x"), Cut, c),
         KeyBinding::new("home", Home, c),
         KeyBinding::new("end", End, c),
     ]);
+    // Macs have no Home or End key to speak of.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-left", Home, c), KeyBinding::new("cmd-right", End, c)]);
 }

@@ -3,7 +3,7 @@ use crate::{
     app::Flyleaf,
     books::library::is_below,
     shelf::STATUS,
-    ui::{motion::{along, glide, tip, within}, theme::{Mode, Tint}, widgets::{commas, icon_button}},
+    ui::{icons, motion::{along, glide, tip, within}, theme::{Mode, Tint}, widgets::{commas, icon_button}},
 };
 use gpui::{
     AnimationExt, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, relative,
@@ -69,7 +69,7 @@ impl Flyleaf {
             .gap(px(10.))
             .when(!guide, |d| d.text_color(t.ink2))
             .child(
-                div().flex_none().w(px(12.)).font_family("Segoe Fluent Icons").text_size(px(12.)).child("\u{E710}"),
+                div().flex_none().w(px(12.)).font_family(icons::FONT).text_size(px(12.)).child(icons::ADD),
             )
             .child(div().min_w_0().truncate().child("New gallery"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -115,10 +115,10 @@ impl Flyleaf {
                 .w(px(22.))
                 .h(px(32.))
                 .when(has_more, |d| {
-                    d.font_family("Segoe Fluent Icons")
+                    d.font_family(icons::FONT)
                         .text_size(px(10.))
                         .text_color(if on { t.sel_ink } else { t.ink3 })
-                        .child(if unfolded { "\u{E70D}" } else { "\u{E76C}" })
+                        .child(if unfolded { icons::DOWN } else { icons::RIGHT })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             // Only the arrow: the row underneath would open the folder too.
                             cx.stop_propagation();
@@ -187,12 +187,12 @@ impl Flyleaf {
                             .text_color(t.ink2)
                             // Not a place you're in, so it doesn't look like the folder that is.
                             .when(self.managing, |d| d.bg(t.hover).text_color(t.ink))
-                            .child(div().flex_none().font_family("Segoe Fluent Icons").text_size(px(14.)).child("\u{E713}"))
+                            .child(div().flex_none().font_family(icons::FONT).text_size(px(14.)).child(icons::SETTINGS))
                             .child("Settings")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_settings(cx))),
                     )
                     .child(
-                        icon_button("light", "\u{E793}", t.ink2, t.hover)
+                        icon_button("light", icons::LIGHT, t.ink2, t.hover)
                             .tooltip(tip("Change the light", "", t))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_mode(this.theme.mode.next(), cx))),
                     ),

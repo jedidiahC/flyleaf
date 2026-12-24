@@ -1,5 +1,5 @@
 //! What flyleaf remembers between runs, as JSON in its data folder.
-pub use crate::data_dir::data_dir;
+pub use platform::data_dir;
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeSet, HashMap}, fs, path::PathBuf};
 

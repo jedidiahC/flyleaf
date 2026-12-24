@@ -3,7 +3,7 @@ use crate::{
     app::{Flyleaf, Screen},
     plugins::{self, Plugin, Reply, Section},
     reader::timeline::RAIL,
-    ui::{motion::{Arrive, POPOVER, tip}, widgets::{icon_button, sheet}},
+    ui::{icons, motion::{Arrive, POPOVER, tip}, widgets::{icon_button, sheet}},
 };
 use anyhow::Result;
 use gpui::{
@@ -74,7 +74,9 @@ impl Flyleaf {
             .map(|(p, m)| {
                 let id = p.id.clone();
                 let key = m.key.map(String::from).unwrap_or_default();
-                icon_button(SharedString::from(format!("plugin-{id}")), m.icon.clone(), ink, hover)
+                let (font, icon) = icons::from_plugin(&m.icon);
+                icon_button(SharedString::from(format!("plugin-{id}")), icon, ink, hover)
+                    .font_family(font)
                     .when(open == Some(&id), |d| d.bg(hover))
                     .tooltip(tip(m.name.clone(), key, self.theme))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.toggle_panel(&id, window, cx)))
@@ -261,7 +263,8 @@ impl Flyleaf {
         let panel = self.panel.as_ref()?;
         let t = self.theme;
         let icon = |glyph: &str| {
-            div().flex_none().font_family("Segoe Fluent Icons").text_size(px(14.)).child(glyph.to_string())
+            let (font, icon) = icons::from_plugin(glyph);
+            div().flex_none().font_family(font).text_size(px(14.)).child(icon)
         };
         let focused = self.panel_search.read(cx).focus_handle(cx).is_focused(window);
         let mut body: Vec<AnyElement> = Vec::new();
@@ -284,7 +287,9 @@ impl Flyleaf {
                 let faint = if on { t.sel_ink } else { t.ink3 };
                 let side = row.side.as_ref().map(|s| {
                     let action = s.action.clone();
-                    icon_button(("panel-side", n), s.icon.clone(), faint, if on { t.ink2 } else { t.line })
+                    let (font, icon) = icons::from_plugin(&s.icon);
+                    icon_button(("panel-side", n), icon, faint, if on { t.ink2 } else { t.line })
+                        .font_family(font)
                         .size(px(26.))
                         .text_size(px(11.))
                         .tooltip(tip(s.label.clone(), "", t))
@@ -352,7 +357,7 @@ impl Flyleaf {
                         .bg(t.bg)
                         .border_2()
                         .border_color(if focused { t.ink } else { t.line })
-                        .child(icon("\u{E721}").text_color(t.ink3))
+                        .child(icon(icons::SEARCH).text_color(t.ink3))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(self.panel_search.clone())),
                 )
                 .children(panel.error.clone().map(|e| div().flex_none().px(px(10.)).pt(px(10.)).child(e)))

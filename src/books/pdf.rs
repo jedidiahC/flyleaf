@@ -1,7 +1,7 @@
 //! PDFium is not thread-safe, so exactly one thread ever touches it. Everyone else sends jobs.
 use anyhow::{Context as _, Result, anyhow};
 use pdfium_render::prelude::*;
-use std::{collections::{HashMap, VecDeque}, path::PathBuf, sync::mpsc::{Sender, channel}};
+use std::{collections::{HashMap, VecDeque}, path::Path, sync::mpsc::{Sender, channel}};
 
 /// Pixels in the BGRA order the GPU wants.
 pub struct Bitmap {
@@ -168,17 +168,31 @@ fn draw(doc: &PdfDocument, index: usize, width: u32) -> Result<Bitmap> {
     let config = PdfRenderConfig::new().set_fixed_size(width as _, height as _);
     let bitmap = page.render_with_config(&config)?;
     let mut data = bitmap.as_rgba_bytes();
-    data.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
     Ok(Bitmap { width: bitmap.width() as u32, height: bitmap.height() as u32, bgra: data })
 }
 
 fn bind() -> Result<Pdfium> {
-    // Next to the exe, or in the checkout it was built in.
-    let exe = std::env::current_exe()?;
-    let dirs = exe.parent().map(PathBuf::from).into_iter().chain(exe.ancestors().map(|d| d.join("vendor/pdfium/bin")));
-    let dll = dirs
-        .map(|d| Pdfium::pdfium_platform_library_name_at_path(&d))
-        .find(|p| p.exists())
-        .context("pdfium.dll is missing")?;
-    Ok(Pdfium::new(Pdfium::bind_to_library(dll)?))
+    let name = Pdfium::pdfium_platform_library_name();
+    let library = platform::shipped(&name, Path::new("vendor/pdfium/bin").join(&name))
+        .with_context(|| format!("{} is missing", name.display()))?;
+    Ok(Pdfium::new(Pdfium::bind_to_library(library)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The library has to be there, be for this system, and be the version the bindings expect.
+    #[test]
+    fn draws_a_page() {
+        let mut pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+            3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R>>endobj\n\
+            4 0 obj<</Length 25>>stream\n1 0 0 rg 0 0 200 100 re f\nendstream endobj\n"
+            .to_vec();
+        pdf.extend(b"trailer<</Root 1 0 R>>\n%%EOF");
+        let page = PdfEngine::start().cover(pdf, 40).unwrap();
+        assert_eq!((page.width, page.height), (40, 20));
+        assert_eq!(&page.bgra[..4], &[0, 0, 255, 255]);
+    }
 }

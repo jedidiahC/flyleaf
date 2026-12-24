@@ -1,0 +1,10 @@
+[package]
+name = "platform"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Everything flyleaf asks of the operating system"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }

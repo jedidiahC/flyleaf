@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>flyleaf for macOS: the mark on Apple's tile, 824 wide with 100 of air around it</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#34343A"/>
+      <stop offset="1" stop-color="#1B1B1F"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <g transform="translate(275.2 275.2) scale(1.85)">
+    <path fill="#8E8E93" d="M246 0a128 128 0 0 1-128 128H10V52a52 52 0 0 1 52-52z"/>
+    <path fill="#FFF" d="M246 256a128 128 0 0 0-128-128H10v76a52 52 0 0 0 52 52z"/>
+  </g>
+</svg>

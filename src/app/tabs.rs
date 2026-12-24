@@ -3,7 +3,7 @@ use crate::{
     app::{Flyleaf, Screen},
     books::library::Book,
     reader::timeline::Nav,
-    ui::{motion::ease, theme::{Tint, alpha}},
+    ui::{icons, motion::ease, theme::{Tint, alpha}},
 };
 use gpui::{
     AnimationExt, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, MouseButton, MouseDownEvent,
@@ -166,11 +166,11 @@ impl Flyleaf {
     /// Keys that work wherever you are.
     pub fn tab_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let k = &e.keystroke;
-        if !k.modifiers.control {
-            return false;
-        }
+        let command = k.modifiers.secondary(cx);
         match k.key.as_str() {
-            "tab" => self.next_tab(!k.modifiers.shift, cx),
+            // Ctrl Tab everywhere: Cmd Tab belongs to macOS.
+            "tab" if k.modifiers.control => self.next_tab(!k.modifiers.shift, cx),
+            _ if !command => return false,
             "w" => self.close_active(window, cx),
             "t" => self.to_library(window, cx),
             n if n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9') => {
@@ -215,11 +215,11 @@ impl Flyleaf {
                         .items_center()
                         .justify_center()
                         .rounded(px(4.))
-                        .font_family("Segoe Fluent Icons")
+                        .font_family(icons::FONT)
                         .text_size(px(9.))
                         .when(!on, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.)))
                         .hover(move |s| s.bg(alpha(ink, 0.16)))
-                        .child("\u{E8BB}")
+                        .child(icons::CLOSE)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.close_tab(i, window, cx);

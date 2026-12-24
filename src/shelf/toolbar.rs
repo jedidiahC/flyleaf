@@ -3,7 +3,7 @@ use crate::{
     app::Flyleaf,
     books::library::{Format, parent},
     shelf::{Grid, TOOLBAR},
-    ui::{motion::{glide, tip}, widgets::{count, icon_button}},
+    ui::{icons, motion::{glide, tip}, widgets::{count, icon_button}},
 };
 use gpui::{
     AnimationExt, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
@@ -107,9 +107,9 @@ impl Flyleaf {
                     .border_color(if focused { t.ink } else { t.sunk })
                     .child(
                         div()
-                            .font_family("Segoe Fluent Icons")
+                            .font_family(icons::FONT)
                             .text_color(t.ink3)
-                            .child("\u{E721}"),
+                            .child(icons::SEARCH),
                     )
                     .child(div().flex_1().min_w_0().overflow_hidden().child(self.search.clone()))
                     .when(!searching && !focused, |d| {
@@ -120,7 +120,7 @@ impl Flyleaf {
                                 .bg(t.hover)
                                 .text_size(px(12.))
                                 .text_color(t.ink2)
-                                .child("Ctrl K"),
+                                .child(format!("{}K", platform::COMMAND)),
                         )
                     })
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -154,7 +154,7 @@ impl Flyleaf {
                 ),
             )
             .child(
-                icon_button("refresh", "\u{E72C}", t.ink2, t.hover)
+                icon_button("refresh", icons::REFRESH, t.ink2, t.hover)
                     .tooltip(tip("Look for new books", "", t))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )

@@ -261,8 +261,7 @@ fn usual_folder(vault: &Path) -> String {
 
 /// The vault that's open in Obsidian, or the last one that was.
 fn open_vault() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("APPDATA")?).join("obsidian/obsidian.json");
-    let all: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let all: Value = serde_json::from_slice(&fs::read(platform::obsidian_settings()?).ok()?).ok()?;
     let vaults = all["vaults"].as_object()?.values();
     let latest = vaults.max_by_key(|v| (v["open"] == true, v["ts"].as_u64()))?;
     Some(latest["path"].as_str()?.into())

@@ -300,7 +300,7 @@ async fn view_page(this: &WeakEntity<Flyleaf>, a: ViewPage, cx: &mut AsyncWindow
     let job = cx.background_executor().spawn(async move {
         use base64::Engine as _;
         let b = engine.page(doc, page, width).await?;
-        let rgb: Vec<u8> = b.bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        let rgb: Vec<u8> = b.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82).encode(
             &rgb,

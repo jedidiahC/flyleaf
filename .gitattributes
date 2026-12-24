@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.ttf binary
+*.ico binary
+*.icns binary
+*.png binary
+*.dll binary
+*.dylib binary
+vendor/** -text

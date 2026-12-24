@@ -1,6 +1,6 @@
 # flyleaf
 
-A quiet, native Windows reader for PDFs and EPUBs.
+A quiet, native reader for PDFs and EPUBs, on Windows and macOS.
 
 Point it at your books folder and it becomes a wall of covers. Open one and everything else gets out of the way.
 It's built in Rust with [GPUI](https://www.gpui.rs), and it only ever reads your files: nothing is moved, copied or changed.
@@ -34,7 +34,7 @@ things are by eye. Books without a cover get one drawn for them, always the same
 - Scrolling glides, and a PDF page that fits comes to rest in the middle of the window
 - Your place, zoom, colours and text size are remembered for each book
 
-Press `?` in a book for all the keys. The ones worth knowing:
+Press `?` in a book for all the keys. The ones worth knowing, with `⌘` in place of `Ctrl` on a Mac except where noted:
 
 | Keys | |
 |---|---|
@@ -42,7 +42,7 @@ Press `?` in a book for all the keys. The ones worth knowing:
 | `h` `l`, `[` `]` | Previous and next page, chapter |
 | `gg` `G` `140G` | Start, end, page 140 |
 | `ma` `'a` | Set a mark, go back to it |
-| `Ctrl O` `Ctrl I` | Back and forward through jumps |
+| `Ctrl O` `Ctrl I` | Back and forward through jumps (`Ctrl` on a Mac too) |
 | `s` | Facing pages (PDF) |
 | `t`, `c` | Contents, change the light |
 | `gt` `gT`, `Ctrl 1`–`9` | Switch tabs |
@@ -50,10 +50,14 @@ Press `?` in a book for all the keys. The ones worth knowing:
 
 ## Install
 
-Download the zip from [Releases](https://github.com/jedidiahC/flyleaf/releases), unzip it anywhere, keep the files
-together and run `flyleaf.exe`. It needs 64-bit Windows and the
+Get it from [Releases](https://github.com/jedidiahC/flyleaf/releases).
+
+**Windows:** unzip it anywhere, keep the files together and run `flyleaf.exe`. It needs 64-bit Windows and the
 [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which most PCs already have. The app isn't signed,
 so Windows may warn you the first time.
+
+**macOS:** open the disk image and drag flyleaf to Applications. It needs macOS 13 or later on Apple silicon. The app
+isn't notarised, so macOS will stop it the first time: go to System Settings, Privacy & Security, and choose Open Anyway.
 
 To build it yourself, with [Rust](https://rustup.rs) installed:
 
@@ -68,14 +72,15 @@ Each tile takes the colour of a book it finds.
 
 ## Working with agents
 
-`flyleaf-mcp.exe` is an [MCP](https://modelcontextprotocol.io) server that lets an assistant read alongside you.
+`flyleaf-mcp` is an [MCP](https://modelcontextprotocol.io) server that lets an assistant read alongside you.
 It can search the library, open books, turn pages, read and search the text, look at PDF pages and set marks.
 It can't touch the book files.
 
 ```
-claude mcp add --scope user flyleaf -- <where you put it>\flyleaf-mcp.exe
+claude mcp add --scope user flyleaf -- <where it is>
 ```
 
+On Windows it sits next to `flyleaf.exe`. On a Mac it's `/Applications/flyleaf.app/Contents/MacOS/flyleaf-mcp`.
 **New gallery**, in the library's sidebar, has this command with your own path filled in, ready to copy.
 
 Other MCP clients take the same path as their command. It controls the window you have open, or opens one. The app listens
@@ -107,7 +112,7 @@ to write one.
 
 ## Shelving without moving files
 
-To file books under other folders and leave the disk alone, map them in `%LOCALAPPDATA%\flyleaf\shelves.json`:
+To file books under other folders and leave the disk alone, map them in `shelves.json`, in [flyleaf's data folder](#for-developers):
 
 ```json
 {
@@ -121,16 +126,22 @@ Keys are files or folders inside the library, and the closest match wins. Refres
 ## For developers
 
 - `flyleaf <folder>` uses another library, and `--open "<title or path>"` opens a book straight away
-- Settings, reading places and saved covers live in `%LOCALAPPDATA%\flyleaf`. Set `FLYLEAF_DATA` to run a test copy
-  somewhere else
-- `pdfium.dll` is looked for next to the exe, then in `vendor/pdfium/bin`
-  ([pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), chromium/8218, win-x64)
+- Settings, reading places and saved covers live in the data folder: `%LOCALAPPDATA%\flyleaf` on Windows,
+  `~/Library/Application Support/flyleaf` on a Mac. Set `FLYLEAF_DATA` to run a test copy somewhere else
+- `cargo xtask package` builds the zip or the disk image into `target/dist`, and `cargo xtask smoke` starts it and reads a
+  book with it. GitHub runs both on every change. Pushing a tag like `v0.5.0` leaves a draft release with both packages
+- What differs between Windows and macOS is in `crates/platform`, and in `src/app/frame` for the window's edges.
+  Everything else is shared
+- PDFium comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), chromium/8218, win-x64 and mac-arm64.
+  To update it, replace both files in `vendor/pdfium/bin`
 - Colours, type, spacing and motion are written down in [design/tokens.md](design/tokens.md), with a clickable prototype
   in `design/index.html`
 
 ## Licence
 
 flyleaf is under the [MIT licence](LICENSE). The parts it's built with keep their own: Schibsted Grotesk and Literata are
-under the SIL Open Font License (in `assets/fonts`), and PDFium's licences are in `vendor/pdfium`.
+under the SIL Open Font License (in `assets/fonts`), the icons are
+from Microsoft's Fluent UI System Icons under the MIT licence (in `assets/fonts/icons`), and PDFium's licences are in
+`vendor/pdfium`.
 
 The books in these screenshots are a demo library, mostly public domain classics.

@@ -48,6 +48,16 @@ pub fn from_plugin(icon: &str) -> (&'static str, SharedString) {
 mod tests {
     use super::*;
 
+    /// `m` too: without one a Mac won't load the font, and draws a question mark for every icon.
+    #[test]
+    fn the_font_has_them_all() {
+        let font = include_bytes!("../../assets/fonts/icons/FlyleafIcons.ttf");
+        let font = ttf_parser::Face::parse(font, 0).unwrap();
+        for icon in ALL.into_iter().chain(["m"]) {
+            assert!(font.glyph_index(icon.chars().next().unwrap()).is_some(), "{}", icon.escape_unicode());
+        }
+    }
+
     #[test]
     fn plugins_get_ours_when_we_have_it() {
         assert_eq!(from_plugin("\u{E70B}").0, FONT);

@@ -1237,6 +1237,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "ttf-parser",
  "unicode-segmentation",
  "yaml-rust2",
 ]

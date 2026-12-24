@@ -52,7 +52,9 @@ head, hhea = theirs["head"], theirs["hhea"]
 scale = EM / head.unitsPerEm * 1.2
 middle = (hhea.ascent + hhea.descent) / 2
 
-drawn, widths = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": (EM, 0)}
+# On a Mac, GPUI measures fonts by their `m` and won't load one without it. A blank does.
+drawn = {".notdef": TTGlyphPen(None).glyph(), "m": TTGlyphPen(None).glyph()}
+widths = {".notdef": (EM, 0), "m": (EM, 0)}
 for code, name in ICONS.items():
     glyph = glyphs[cmap[codes[f"ic_fluent_{name}_{SIZE}_regular"]]]
     outline = DecomposingRecordingPen(glyphs)
@@ -65,7 +67,7 @@ for code, name in ICONS.items():
 
 font = FontBuilder(EM, isTTF=True)
 font.setupGlyphOrder(list(drawn))
-font.setupCharacterMap(ICONS)
+font.setupCharacterMap({ord("m"): "m", **ICONS})
 font.setupGlyf(drawn)
 font.setupHorizontalMetrics(widths)
 font.setupHorizontalHeader(ascent=EM, descent=0)

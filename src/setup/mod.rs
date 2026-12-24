@@ -394,7 +394,7 @@ impl Setup {
         let note = if self.was.is_some() {
             "If flyleaf is open, it closes and keeps your place.".to_string()
         } else {
-            format!("Version {VERSION}. Just for you, so no administrator needed.")
+            format!("Version {VERSION}")
         };
         leaf()
             .child(

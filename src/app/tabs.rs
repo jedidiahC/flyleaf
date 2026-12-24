@@ -150,9 +150,15 @@ impl Flyleaf {
     /// Put last session's tabs back. Only the one you were reading is loaded.
     pub fn restore_tabs(&mut self, show: bool, cx: &mut Context<Self>) {
         let last = self.state.last_tab.clone();
+        let visitors: Vec<Book> =
+            std::mem::take(&mut self.state.visitors).iter().filter_map(|path| Book::from_file(path)).collect();
         for key in std::mem::take(&mut self.state.tabs) {
             // Renamed or gone since: nothing to reopen.
-            let Some(book) = self.books.iter().find(|b| b.key() == key).cloned() else { continue };
+            let Some(book) = self.books.iter().chain(&visitors).find(|b| b.key() == key).cloned() else { continue };
+            // A file opened before the shelf was ready may be one of them.
+            if self.tabs.iter().any(|t| t.book.key() == key) {
+                continue;
+            }
             let id = self.next_tab;
             self.next_tab += 1;
             self.tabs.push(Tab { id, book, screen: Screen::Asleep, nav: Nav::default(), start: None });

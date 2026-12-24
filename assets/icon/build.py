@@ -1,4 +1,4 @@
-"""Draws flyleaf.ico and flyleaf.icns from the SVGs beside it, using headless Chrome: python assets/icon/build.py"""
+"""Draws flyleaf.ico, flyleaf.icns, pdf.ico and epub.ico, using headless Chrome: python assets/icon/build.py"""
 import base64, json, pathlib, re, struct, subprocess, tempfile
 
 HERE = pathlib.Path(__file__).parent
@@ -14,9 +14,34 @@ def svg(name):
     return base64.b64encode((HERE / f"flyleaf-{name}.svg").read_bytes()).decode()
 
 
+# What Explorer shows for a file flyleaf opens: one of its generated covers, in the colours design/tokens.md
+# gives the letter. PDFs are set in the grotesk and EPUBs in the serif, as on the shelf.
+BOOKS = {
+    "pdf": ("PDF", "#6BBEDA", "#307A8B", "#009B8E", "#D3ECFF", "SchibstedGrotesk-700", 62),
+    "epub": ("EPUB", "#FCB52C", "#AE7102", "#CF6139", "#EFE9C7", "Literata-600", 50),
+}
+
+
+def cover(kind, n):
+    word, ground, deep, second, pale, face, size = BOOKS[kind]
+    font = base64.b64encode((HERE.parent / f"fonts/{face}.ttf").read_bytes()).decode()
+    # A quarter circle, a leaf and a dot, on whole pixels at 16 and 32. The word only where it can be read.
+    drawing = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="{n}" height="{n}">
+      <style>@font-face {{ font-family: f; src: url(data:font/ttf;base64,{font}) }}</style>
+      <clipPath id="c"><rect x="40" width="176" height="256" rx="12"/></clipPath>
+      <g clip-path="url(#c)"><rect x="40" width="176" height="256" fill="{ground}"/>
+        <path fill="{deep}" d="M40 256V168a88 88 0 0 1 88 88z"/>
+        <path fill="{pale}" d="M128 256a88 88 0 0 1 88-88 88 88 0 0 1-88 88z"/>
+        <circle cx="172" cy="124" r="32" fill="{second}"/>
+        {f'<text x="54" y="72" font-family="f" font-size="{size}" fill="#17130F">{word}</text>' if n >= 48 else ""}
+      </g></svg>"""
+    return base64.b64encode(drawing.encode()).decode()
+
+
 # What to call it, how big, the drawing, and whether it's wanted as a PNG or as bare pixels.
 jobs = [[f"win{n}", n, svg(src), n == 256] for n, src in SIZES.items()]
 jobs += [[f"mac{n}", n, svg("mac"), True] for n in MAC]
+jobs += [[f"{kind}{n}", n, cover(kind, n), n == 256] for kind in BOOKS for n in SIZES]
 page = """<body><script>
 (async () => { const out = {};
 for (const [name, n, svg, png] of JOBS) {
@@ -46,17 +71,18 @@ def bitmap(n, rgba):
     return struct.pack("<IiiHHIIiiII", 40, n, n * 2, 1, 32, 0, len(pixels), 0, 0, 0, 0) + pixels + mask
 
 
-blobs = []
-for n in SIZES:
-    raw = base64.b64decode(images[f"win{n}"])
-    blobs.append((n, raw if n == 256 else bitmap(n, raw)))
-at = 6 + 16 * len(blobs)
-head = struct.pack("<HHH", 0, 1, len(blobs))
-for n, b in blobs:
-    head += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(b), at)
-    at += len(b)
-(HERE / "flyleaf.ico").write_bytes(head + b"".join(b for _, b in blobs))
-print("flyleaf.ico", at, "bytes")
+for drawn, name in [("win", "flyleaf.ico"), ("pdf", "pdf.ico"), ("epub", "epub.ico")]:
+    blobs = []
+    for n in SIZES:
+        raw = base64.b64decode(images[f"{drawn}{n}"])
+        blobs.append((n, raw if n == 256 else bitmap(n, raw)))
+    at = 6 + 16 * len(blobs)
+    head = struct.pack("<HHH", 0, 1, len(blobs))
+    for n, b in blobs:
+        head += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(b), at)
+        at += len(b)
+    (HERE / name).write_bytes(head + b"".join(b for _, b in blobs))
+    print(name, at, "bytes")
 
 icons = b""
 for n, names in MAC.items():

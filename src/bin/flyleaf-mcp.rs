@@ -3,10 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use anyhow::{Context as _, Result, bail};
+use door::Door;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Write},
-    net::TcpStream,
+    io::{BufRead, Write},
     time::{Duration, Instant},
 };
 
@@ -125,15 +125,6 @@ fn respond(message: &Value, call: impl Fn(&str, &Value) -> Result<Value>) -> Opt
 
 // ---- the line to the app ----
 
-fn connect() -> Option<(TcpStream, Value)> {
-    let door = std::fs::read(platform::data_dir().join("control.json")).ok()?;
-    let door: Value = serde_json::from_slice(&door).ok()?;
-    let port = u16::try_from(door["port"].as_u64()?).ok()?;
-    let to = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let stream = TcpStream::connect_timeout(&to, Duration::from_secs(2)).ok()?;
-    Some((stream, door["token"].clone()))
-}
-
 fn launch() -> Result<()> {
     let exe = platform::sibling("flyleaf")?;
     if !exe.exists() {
@@ -143,7 +134,7 @@ fn launch() -> Result<()> {
 }
 
 fn call_flyleaf(tool: &str, args: &Value) -> Result<Value> {
-    let (mut stream, token) = match connect() {
+    let door = match Door::find() {
         Some(found) => found,
         None if tool == "get_status" => {
             return Ok(json!([{ "type": "text", "text": "flyleaf is closed. Any other tool will open it." }]));
@@ -153,7 +144,7 @@ fn call_flyleaf(tool: &str, args: &Value) -> Result<Value> {
             let since = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(150));
-                if let Some(found) = connect() {
+                if let Some(found) = Door::find() {
                     break found;
                 }
                 if since.elapsed() > Duration::from_secs(20) {
@@ -162,18 +153,7 @@ fn call_flyleaf(tool: &str, args: &Value) -> Result<Value> {
             }
         }
     };
-    stream.set_read_timeout(Some(Duration::from_secs(120)))?;
-    writeln!(stream, "{}", json!({ "token": token, "tool": tool, "args": args }))?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).context("waiting for flyleaf")?;
-    if line.is_empty() {
-        bail!("flyleaf closed before answering.");
-    }
-    let mut answer: Value = serde_json::from_str(&line)?;
-    match answer["error"].as_str() {
-        Some(why) => bail!("{why}"),
-        None => Ok(answer["content"].take()),
-    }
+    door.ask(tool, args, Duration::from_secs(120))
 }
 
 // ---- what agents can do ----

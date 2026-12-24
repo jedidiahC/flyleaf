@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/platform", "xtask"]
+members = ["crates/door", "crates/platform", "xtask"]
 
 [package]
 name = "flyleaf"
@@ -12,6 +12,7 @@ default-run = "flyleaf"
 anyhow = "1.0.105"
 async-channel = "2.5.0"
 base64 = "0.23.1"
+door = { path = "crates/door" }
 ego-tree = "0.11.1"
 getrandom = "0.4.4"
 gpui = "0.3.0"
@@ -28,6 +29,10 @@ serde_json = "1.0.157"
 smallvec = "1.16.7"
 unicode-segmentation = "1.14.0"
 yaml-rust2 = { version = "0.13.2", default-features = false }
+
+# Setup is flyleaf itself, with the rest of what gets installed in a zip on its end.
+[target.'cfg(windows)'.dependencies]
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0.12"

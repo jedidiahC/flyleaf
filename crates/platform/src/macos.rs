@@ -73,3 +73,9 @@ pub(crate) fn from_desktop(exe: &Path) -> Command {
 pub fn will_move(exe: &Path) -> bool {
     exe.components().any(|part| part.as_os_str() == "AppTranslocation")
 }
+
+/// Which app opens books. Not something flyleaf offers on a Mac yet.
+pub fn readers() -> Option<Vec<crate::Reader>> {
+    None
+}
+pub fn choose_reader() {}

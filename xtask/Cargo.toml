@@ -9,3 +9,6 @@ description = "Packages flyleaf for release"
 [dependencies]
 anyhow = "1.0.105"
 serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }

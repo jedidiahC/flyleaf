@@ -27,6 +27,23 @@ pub struct Book {
 }
 
 impl Book {
+    /// The book in this file, going by its name. `None` if it isn't a kind we read.
+    fn at(path: PathBuf, size: impl FnOnce() -> u64) -> Option<Self> {
+        let format = match path.extension()?.to_str()? {
+            e if e.eq_ignore_ascii_case("pdf") => Format::Pdf,
+            e if e.eq_ignore_ascii_case("epub") => Format::Epub,
+            _ => return None,
+        };
+        let (title, author) = clean_name(&path.file_stem().unwrap_or_default().to_string_lossy());
+        Some(Self { title, author, folder: String::new(), format, size: size(), path })
+    }
+
+    /// A book on its own, from anywhere on this computer.
+    pub fn from_file(path: &Path) -> Option<Self> {
+        let about = fs::metadata(path).ok().filter(|m| m.is_file())?;
+        Self::at(path.to_path_buf(), || about.len())
+    }
+
     /// What the title sorts under: "The Animator's Survival Kit" lives at A.
     pub fn sort_title(&self) -> &str {
         let t = self.title.trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -202,14 +219,7 @@ fn scan_folder(dir: &Path, books: &mut Vec<Book>) -> Vec<PathBuf> {
             }
             continue;
         }
-        let format = match path.extension().and_then(|e| e.to_str()) {
-            Some(e) if e.eq_ignore_ascii_case("pdf") => Format::Pdf,
-            Some(e) if e.eq_ignore_ascii_case("epub") => Format::Epub,
-            _ => continue,
-        };
-        let (title, author) = clean_name(&path.file_stem().unwrap_or_default().to_string_lossy());
-        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-        books.push(Book { path, title, author, folder: String::new(), format, size });
+        books.extend(Book::at(path, || entry.metadata().map_or(0, |m| m.len())));
     }
     inside
 }

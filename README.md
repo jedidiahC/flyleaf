@@ -52,9 +52,12 @@ Press `?` in a book for all the keys. The ones worth knowing, with `⌘` in plac
 
 Get it from [Releases](https://github.com/jedidiahC/flyleaf/releases).
 
-**Windows:** unzip it anywhere, keep the files together and run `flyleaf.exe`. It needs 64-bit Windows and the
-[Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), which most PCs already have. The app isn't signed,
-so Windows may warn you the first time.
+**Windows:** run the `-setup.exe`. It installs just for you, so there's no administrator to ask, and its last page takes
+you to where you can make flyleaf your default for PDFs and EPUBs. Run a newer one to update, and uninstall from Settings
+like anything else. `--quiet` does it without a window. It needs 64-bit Windows. The app isn't signed, so Windows may warn
+you the first time: choose More info, then Run anyway.
+
+If you'd rather not install anything, unzip the `.zip` anywhere, keep the files together and run `flyleaf.exe`.
 
 **macOS:** open the disk image and drag flyleaf to Applications. It needs macOS 13 or later on Apple silicon. The app
 isn't notarised, so macOS will stop it the first time: go to System Settings, Privacy & Security, and choose Open Anyway.
@@ -128,7 +131,7 @@ Keys are files or folders inside the library, and the closest match wins. Refres
 - `flyleaf <folder>` uses another library, and `--open "<title or path>"` opens a book straight away
 - Settings, reading places and saved covers live in the data folder: `%LOCALAPPDATA%\flyleaf` on Windows,
   `~/Library/Application Support/flyleaf` on a Mac. Set `FLYLEAF_DATA` to run a test copy somewhere else
-- `cargo xtask package` builds the zip or the disk image into `target/dist`, and `cargo xtask smoke` starts it and reads a
+- `cargo xtask package` builds the zip and installer, or the disk image into `target/dist`, and `cargo xtask smoke` starts it and reads a
   book with it. GitHub runs both on every change. Pushing a tag like `v0.5.0` leaves a draft release with both packages
 - What differs between Windows and macOS is in `crates/platform`, and in `src/app/frame` for the window's edges.
   Everything else is shared

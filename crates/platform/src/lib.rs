@@ -7,7 +7,7 @@
 #[path = "macos.rs"]
 mod os;
 #[cfg(windows)]
-#[path = "windows.rs"]
+#[path = "windows/mod.rs"]
 mod os;
 #[cfg(not(any(windows, target_os = "macos")))]
 compile_error!("flyleaf runs on Windows and macOS. A new system needs its own file beside crates/platform/src/macos.rs.");
@@ -17,8 +17,21 @@ mod data_dir;
 pub use data_dir::{data_dir, move_in};
 pub use os::{
     COMMAND, COMPUTER, MONOSPACE, SYSTEM, calibre_settings, cloud_drives, hide_console, likely_libraries,
-    obsidian_settings, will_move, wants_stillness,
+    choose_reader, obsidian_settings, readers, will_move, wants_stillness,
 };
+/// Being installed on a PC. A Mac app is only ever dragged into place.
+#[cfg(windows)]
+pub use os::install;
+
+/// One kind of book, and the app the system opens it with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reader {
+    /// "PDFs".
+    pub kind: &'static str,
+    /// What the app is called, if there is one.
+    pub app: Option<String>,
+    pub ours: bool,
+}
 
 use std::{
     io,

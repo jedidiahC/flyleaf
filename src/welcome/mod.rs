@@ -1,13 +1,14 @@
 //! The first run. A flyleaf is the blank page at the front of a book, where people write their name,
 //! so that's what you get: endpaper on the left, four quiet pages on the right.
-mod endpaper;
-
 use crate::{
     app::{Flyleaf, covers::COVER_MAX_BYTES},
     books::library::{self, Book, Format},
     store,
-    ui::{cover::hash, input::TextInput, motion::ease, theme::{Mode, Theme}, widgets::{commas, count, heading}},
-    welcome::endpaper::{Endpaper, tile_count},
+    ui::{
+        cover::hash, endpaper::{Endpaper, tile_count}, input::TextInput, motion::ease,
+        page::{actions, aside, body, leaf, passage, primary, quiet, small}, theme::{Mode, Theme},
+        widgets::{commas, count, heading},
+    },
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, ExternalPaths, Focusable, FontWeight, PathPromptOptions,
@@ -712,49 +713,9 @@ impl Flyleaf {
     }
 
     fn next(&self, label: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let t = self.theme;
-        button("next", label)
-            .bg(t.sel)
-            .text_color(t.sel_ink)
-            .hover(|s| s.opacity(0.88))
-            .active(|s| s.opacity(0.72))
+        primary("next", label, self.theme)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.go_on(window, cx)))
     }
-}
-
-fn leaf() -> Div {
-    div().w_full().max_w(px(460.)).flex().flex_col()
-}
-fn passage(t: Theme) -> Div {
-    div().font_family("Literata").text_size(px(20.)).line_height(px(33.)).text_color(t.read)
-}
-fn body(t: Theme) -> Div {
-    div().text_size(px(16.)).line_height(px(25.)).text_color(t.ink2)
-}
-fn small(t: Theme) -> Div {
-    div().mt(px(20.)).text_size(px(13.)).text_color(t.ink3)
-}
-fn aside(t: Theme, text: &'static str) -> Div {
-    div().text_color(t.ink3).child(text)
-}
-fn actions(tight: bool) -> Div {
-    div().mt(px(if tight { 20. } else { 32. })).flex().items_center().gap(px(12.))
-}
-fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .px_4()
-        .h(px(36.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .child(label)
-}
-fn quiet(id: &'static str, label: &'static str, t: Theme) -> Stateful<Div> {
-    button(id, label).border_1().border_color(t.ink).hover(move |s| s.bg(t.hover))
 }
 
 fn leaf_name(path: &Path) -> SharedString {

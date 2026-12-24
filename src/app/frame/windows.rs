@@ -38,7 +38,7 @@ pub fn buttons(window: &Window, ink: Rgba) -> Option<Div> {
             .flex_none()
             .h_full()
             .child(button("min", "\u{E921}", WindowControlArea::Min, hover))
-            .child(button("max", max, WindowControlArea::Max, hover))
+            .when(window.is_resizable(), |d| d.child(button("max", max, WindowControlArea::Max, hover)))
             .child(button("close", "\u{E8BB}", WindowControlArea::Close, rgb(0xC42B1C))),
     )
 }

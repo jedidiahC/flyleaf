@@ -28,6 +28,27 @@ impl Flyleaf {
         self.open_at(book, None, cx);
     }
 
+    /// Open a file from anywhere. One that isn't on the shelf gets a tab, and stays off the shelf.
+    /// If it won't do, the shelf says why.
+    pub fn open_file(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
+        let done = self.try_file(path, cx);
+        if let Err(e) = &done {
+            self.park(cx);
+            self.say(format!("{e:#}"), cx);
+        }
+        done
+    }
+
+    fn try_file(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        let shelved = self.books.iter().find(|b| b.path == path).cloned();
+        let book = shelved.or_else(|| Book::from_file(path)).ok_or_else(|| {
+            anyhow!(if path.is_file() { format!("{name} isn\u{2019}t a PDF or EPUB") } else { format!("{name} isn\u{2019}t there") })
+        })?;
+        self.open(book, cx);
+        Ok(())
+    }
+
     /// Open at a page or block, or where you left off.
     pub fn open_at(&mut self, book: Book, start: Option<usize>, cx: &mut Context<Self>) {
         let key = book.key();

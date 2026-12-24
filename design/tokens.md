@@ -219,6 +219,17 @@ Library: Ctrl K or / search, arrows move, Enter opens, Shift + letter jumps, Ctr
 Both readers: Esc back, Space and Shift Space, PageUp and PageDown, D next theme, F11 full screen, T contents or thumbnails, + and - size or zoom.
 EPUB: A type panel. PDF: G page field, W fit width, F fit page, Home, End. Anywhere: ? shortcut list.
 
+## Setup
+
+The installer and uninstaller are flyleaf itself, laid out like the first run: endpaper on the left, quiet pages on the right.
+
+| Part | Size |
+|---|---|
+| Window | 920 x 620, fixed; title bar as everywhere, without maximise |
+| Endpaper | 440 wide, blank at first. Tiles take their colours as files go in, over 1.8s, then sort A to Z. Uninstalling starts sorted and drains |
+| Pages | i asks, ii counts, iii finishes. 56 padding, same type as the first run |
+| File icons | a generated cover: P's colours and the grotesk for PDF, E's and the serif for EPUB. The word from 48 up |
+
 ## Copy for the awkward moments
 
 | State | Words |

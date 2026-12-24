@@ -19,7 +19,7 @@ impl Flyleaf {
         self.look_again(false, cx);
     }
 
-    fn say(&mut self, what: String, cx: &mut Context<Self>) {
+    pub fn say(&mut self, what: String, cx: &mut Context<Self>) {
         const LONG: Duration = Duration::from_secs(4);
         self.said = Some((what.into(), Instant::now()));
         cx.spawn(async move |this, cx| {
@@ -109,7 +109,7 @@ impl Flyleaf {
         self.resolve_gallery();
         if self.restoring && !self.books.is_empty() {
             self.restoring = false;
-            self.restore_tabs(self.open_on_start.is_none(), cx);
+            self.restore_tabs(self.open_on_start.is_none() && self.active.is_none(), cx);
         }
         if let Some(want) = self.open_on_start.take() {
             let low = want.to_lowercase();

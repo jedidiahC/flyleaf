@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
@@ -26,21 +26,30 @@ impl Drop for Running {
 }
 
 pub fn run() -> Result<()> {
-    let programs = std::path::absolute(stage(&version()?))?.join(os::PROGRAMS_IN);
-    let program = |name: &str| programs.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-    ensure!(program("flyleaf").exists(), "there's no package yet: run cargo xtask package first");
+    let stage = std::path::absolute(stage(&version()?))?;
+    let programs = stage.join(os::PROGRAMS_IN);
+    ensure!(program(&programs, "flyleaf").exists(), "there's no package yet: run cargo xtask package first");
 
     let scratch = env::temp_dir().join(format!("flyleaf-smoke-{}", std::process::id()));
-    let (library, data) = (scratch.join("library"), scratch.join("data"));
+    let library = scratch.join("library");
     fs::create_dir_all(&library)?;
     fs::write(library.join("Storm.pdf"), pdf())?;
-    let result = read_a_book(&program("flyleaf"), &program("flyleaf-mcp"), &library, &data);
+    fs::write(scratch.join("Elsewhere.pdf"), pdf())?;
+    let result = read_a_book(&programs, &scratch, "data").and_then(|()| {
+        os::try_installer(&stage, &scratch, |installed| read_a_book(installed, &scratch, "installed-data"))
+    });
     let _ = fs::remove_dir_all(&scratch);
     result
 }
 
-fn read_a_book(app: &Path, server: &Path, library: &Path, data: &Path) -> Result<()> {
-    let mut app = Running(Command::new(app).arg(library).env("FLYLEAF_DATA", data).spawn()?);
+fn program(programs: &Path, name: &str) -> PathBuf {
+    programs.join(format!("{name}{}", env::consts::EXE_SUFFIX))
+}
+
+fn read_a_book(programs: &Path, scratch: &Path, data: &str) -> Result<()> {
+    let (exe, server) = (program(programs, "flyleaf"), program(programs, "flyleaf-mcp"));
+    let data = &scratch.join(data);
+    let mut app = Running(Command::new(&exe).arg(scratch.join("library")).env("FLYLEAF_DATA", data).spawn()?);
     let since = Instant::now();
     while !data.join("control.json").exists() {
         if let Some(status) = app.0.try_wait()? {
@@ -75,6 +84,13 @@ fn read_a_book(app: &Path, server: &Path, library: &Path, data: &Path) -> Result
         picture.as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "image")),
         "there's no picture of the page"
     );
+    // What double-clicking a file does. It should go to the window that's open, and not need the library.
+    let elsewhere = Command::new(&exe).arg(scratch.join("Elsewhere.pdf")).env("FLYLEAF_DATA", data).status()?;
+    ensure!(elsewhere.success(), "opening a second file: {elsewhere}");
+    while !call("get_status", json!({}))?.to_string().contains("Elsewhere") {
+        ensure!(since.elapsed() < PATIENCE, "a file from outside the library never opened");
+        sleep(Duration::from_millis(100));
+    }
     // Long enough to draw it on screen too.
     sleep(Duration::from_secs(2));
     if let Some(path) = env::var_os("SMOKE_SCREENSHOT") {

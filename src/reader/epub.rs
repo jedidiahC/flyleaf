@@ -3,7 +3,7 @@ use crate::{
     app::{Flyleaf, Screen},
     books::{epub::{Block, EpubBook, Kind}, pixels},
     reader::timeline::RAIL,
-    ui::{cover::motif, motion::{VIEW, along, tip}, scroll::{wheel, wheel_layer}, theme::alpha, widgets::icon_button},
+    ui::{icons, cover::motif, motion::{VIEW, along, tip}, scroll::wheel_layer, theme::alpha, widgets::icon_button},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, ListAlignment, ListOffset,
@@ -70,8 +70,8 @@ impl EpubReader {
             }
             openers.insert(c.block, c.label.clone());
             let label = letters(&c.label);
-            for ix in c.block..(c.block + 4).min(book.blocks.len()) {
-                let Block::Text { kind, text, .. } = &book.blocks[ix] else { continue };
+            for (ix, block) in book.blocks.iter().enumerate().skip(c.block).take(4) {
+                let Block::Text { kind, text, .. } = block else { continue };
                 // Some publishers set the chapter title as an ordinary paragraph.
                 let text = letters(text);
                 if text == label || (matches!(kind, Kind::Heading(_)) && label.contains(&text)) {
@@ -245,11 +245,9 @@ impl Flyleaf {
                     .flex()
                     .child(div().relative().flex_1().min_w_0().h_full().child(text).child(wheel_layer(cx.listener(
                         |this, e: &gpui::ScrollEvent, _, cx| {
-                            let by = wheel(e);
-                            if by == 0. {
+                            if !this.nav.scroll.wheel(e) {
                                 return;
                             }
-                            this.nav.scroll.by(by);
                             if let Some(r) = this.epub() {
                                 r.show_bars(false);
                             }
@@ -275,7 +273,7 @@ impl Flyleaf {
                         .opacity(shown)
                         .text_color(t.ink2)
                         .child(
-                            icon_button("contents", "\u{E700}", t.ink2, t.hover)
+                            icon_button("contents", icons::CONTENTS, t.ink2, t.hover)
                                 .tooltip(tip("Contents", "t", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
                                     let _ = w;
@@ -286,17 +284,17 @@ impl Flyleaf {
                         .child(div().flex_1().min_w_0().truncate().text_center().child(chapter))
                         .children(plugins)
                         .child(
-                            icon_button("smaller", "\u{E8E7}", t.ink2, t.hover)
+                            icon_button("smaller", icons::SMALLER, t.ink2, t.hover)
                                 .tooltip(tip("Smaller text", "-", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| key(this, "-", w, cx))),
                         )
                         .child(
-                            icon_button("larger", "\u{E8E8}", t.ink2, t.hover)
+                            icon_button("larger", icons::BIGGER, t.ink2, t.hover)
                                 .tooltip(tip("Larger text", "+", t))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| key(this, "+", w, cx))),
                         )
                         .child(
-                            icon_button("theme", "\u{E793}", t.ink2, t.hover).tooltip(tip("Change the light", "c", t)).on_click(cx.listener(
+                            icon_button("theme", icons::LIGHT, t.ink2, t.hover).tooltip(tip("Change the light", "c", t)).on_click(cx.listener(
                                 |this, _: &ClickEvent, _, cx| this.set_mode(this.theme.mode.next(), cx),
                             )),
                         ),
@@ -487,7 +485,7 @@ impl Flyleaf {
                         .p(px(16.))
                         .rounded(px(6.))
                         .bg(t.sunk)
-                        .font_family("Consolas")
+                        .font_family(platform::MONOSPACE)
                         .text_size(px(size * 0.8))
                         .line_height(px((size * 1.25).round()))
                         .child(styled),

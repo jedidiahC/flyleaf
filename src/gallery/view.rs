@@ -3,7 +3,7 @@ use crate::{
     app::Flyleaf,
     books::library::{Book, Format},
     gallery::{Entry, Gallery, Kind},
-    ui::{cover::{cover, motif}, scroll::{wheel, wheel_layer}, theme::{Tint, alpha}, widgets::{heading, icon_button}},
+    ui::{icons, cover::{cover, motif}, scroll::wheel_layer, theme::{Tint, alpha}, widgets::{heading, icon_button}},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, ScrollEvent, Stateful, Window, div, list,
@@ -104,9 +104,7 @@ impl Flyleaf {
         })
         .size_full();
         let wheel = wheel_layer(cx.listener(|this, e: &ScrollEvent, _, cx| {
-            let by = wheel(e);
-            if by != 0. {
-                this.galleries.scroll.by(by);
+            if this.galleries.scroll.wheel(e) {
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -162,7 +160,7 @@ impl Flyleaf {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            icon_button("remove-gallery", "\u{E74D}", tint.ink, alpha(tint.ink, 0.14))
+                            icon_button("remove-gallery", icons::DELETE, tint.ink, alpha(tint.ink, 0.14))
                                 .tooltip(crate::ui::motion::tip("Remove this gallery", "", self.theme))
                                 .on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -494,8 +492,8 @@ impl Flyleaf {
                                 d.bg(color.ground)
                                     .border_color(color.ground)
                                     .text_color(color.ink)
-                                    .font_family("Segoe Fluent Icons")
-                                    .child("\u{E73E}")
+                                    .font_family(icons::FONT)
+                                    .child(icons::TICK)
                             })
                             .when(!done, |d| {
                                 d.bg(t.bg)

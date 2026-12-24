@@ -3,7 +3,7 @@
 pub mod panel;
 pub mod settings;
 
-use crate::store;
+use crate::{store, ui::icons};
 use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,7 +24,7 @@ pub struct Manifest {
     pub about: String,
     /// The program and its arguments.
     run: Vec<String>,
-    /// A Segoe Fluent Icons character.
+    /// A Segoe Fluent Icons character. See `ui::icons::from_plugin`.
     #[serde(default = "puzzle")]
     pub icon: String,
     /// Opens the panel. Keys flyleaf already uses keep their meaning.
@@ -56,7 +56,7 @@ pub enum Kind {
 }
 
 fn puzzle() -> String {
-    "\u{EA86}".into()
+    icons::PUZZLE.into()
 }
 fn search() -> String {
     "Search".into()
@@ -187,7 +187,7 @@ impl Plugin {
 
     fn command(&self, run: &[String]) -> Command {
         let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()));
-        // In its own folder, then next to flyleaf, then anywhere Windows would look.
+        // In its own folder, then next to flyleaf, then anywhere on the PATH.
         let program = [Some(self.dir.clone()), beside]
             .into_iter()
             .flatten()
@@ -202,12 +202,7 @@ impl Plugin {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
+        platform::hide_console(&mut command);
         command
     }
 
@@ -245,15 +240,10 @@ pub fn own_folder() -> PathBuf {
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
-/// The ones that come with flyleaf: next to the exe, or in the checkout it was built in.
-fn bundled() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors().skip(1).take(3).map(|d| d.join("plugins")).find(|d| d.is_dir())
-}
-
 /// Look for plugins again, keeping the ones already running.
 pub fn find(had: Vec<Plugin>) -> Vec<Plugin> {
-    find_in(bundled().iter().map(PathBuf::as_path).chain([own_folder().as_path()]), had)
+    let bundled = platform::shipped("plugins", "plugins");
+    find_in(bundled.as_deref().into_iter().chain([own_folder().as_path()]), had)
 }
 
 fn find_in<'a>(places: impl Iterator<Item = &'a Path>, had: Vec<Plugin>) -> Vec<Plugin> {
@@ -315,10 +305,11 @@ mod tests {
             p.ask(1, json!({})).unwrap().recv_blocking().unwrap()
         };
         assert!(ask(&["flyleaf-no-such-program"]).unwrap_err().to_string().contains("start"));
-        assert!(ask(&["cmd", "/c", "exit"]).unwrap_err().to_string().contains("stopped"));
+        let (shell, run, print) = if cfg!(windows) { ("cmd", "/c", "type") } else { ("sh", "-c", "cat") };
+        assert!(ask(&[shell, run, "exit"]).unwrap_err().to_string().contains("stopped"));
         let file = std::env::temp_dir().join(format!("flyleaf-reply-{}.json", std::process::id()));
         fs::write(&file, r#"{"id":1,"panel":[{"rows":[{"title":"hi"}]}]}"#).unwrap();
-        let reply = ask(&["cmd", "/c", "type", file.to_str().unwrap()]);
+        let reply = ask(&[shell, run, &format!("{print} {}", file.display())]);
         fs::remove_file(&file).unwrap();
         assert_eq!(reply.unwrap().panel.unwrap()[0].rows[0].title, "hi");
     }

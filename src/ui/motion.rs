@@ -1,4 +1,4 @@
-//! Small movements, all from design/tokens.md. GPUI makes them instant when Windows asks for stillness.
+//! Small movements, all from design/tokens.md. GPUI makes them instant when the system asks for stillness.
 //! Nothing here moves anything because the pointer is over it; hovering only changes light and colour.
 use crate::ui::theme::Theme;
 use gpui::{

@@ -3,11 +3,11 @@ use crate::{
     app::{Flyleaf, Screen},
     books::{pdf::Opened, pixels::{self, Paper}},
     reader::timeline::RAIL,
-    ui::{motion::{Arrive, VIEW, tip, within}, scroll::{Scroller, wheel, wheel_layer}, theme::Mode, widgets::icon_button},
+    ui::{icons, motion::{Arrive, VIEW, tip, within}, scroll::{Scroller, wheel_layer, wheel_zoom}, theme::Mode, widgets::icon_button},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, ListAlignment, ListOffset, ListState, RenderImage, ScrollEvent,
-    SharedString, Task, Window, div, img, list, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, FontWeight, ListAlignment, ListOffset, ListState, PinchEvent, RenderImage,
+    ScrollEvent, SharedString, Task, Window, div, img, list, prelude::*, px, rgb,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, ops::Range, sync::Arc, time::{Duration, Instant}};
@@ -369,7 +369,7 @@ impl Flyleaf {
             let page = r.current();
             let whole = was == 0. || r.view.zoom == Zoom::Page || r.centred().is_some();
             if was > 0. {
-                top.offset_in_item = top.offset_in_item * (scale / was);
+                top.offset_in_item *= scale / was;
             }
             let typical = r.sizes[0].1 * SCALE * scale + GAP;
             r.list = ListState::new(r.rows(), ListAlignment::Top, px(500.))
@@ -394,7 +394,7 @@ impl Flyleaf {
             }
         }
         self.glide_on(window, cx);
-        // Nothing moves on its own when Windows asks for stillness.
+        // Nothing moves on its own when the system asks for stillness.
         if !cx.reduce_motion()
             && let Screen::Pdf(r) = &mut self.screen
             && (r.nudge(&mut self.nav.scroll) || self.nav.scroll.moving())
@@ -445,7 +445,7 @@ impl Flyleaf {
                     .bg(t.desk2)
                     .border_b_1()
                     .border_color(t.desk_line)
-                    .child(div().flex_1().child(button("contents", "\u{E700}", "Contents", "t").on_click(cx.listener(
+                    .child(div().flex_1().child(button("contents", icons::CONTENTS, "Contents", "t").on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
                             this.nav.contents = !this.nav.contents;
                             cx.notify();
@@ -456,7 +456,7 @@ impl Flyleaf {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(button("prev", "\u{E70E}", "Previous page", "h").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("prev", icons::UP, "Previous page", "h").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("pageup", false, w, cx);
                                 cx.notify();
                             })))
@@ -466,7 +466,7 @@ impl Flyleaf {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(place),
                             )
-                            .child(button("next", "\u{E70D}", "Next page", "l").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("next", icons::DOWN, "Next page", "l").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("pagedown", false, w, cx);
                                 cx.notify();
                             }))),
@@ -482,7 +482,7 @@ impl Flyleaf {
                             .child(
                                 button(
                                     "facing",
-                                    if facing == Facing::Off { "\u{E7C3}" } else { "\u{E89A}" },
+                                    if facing == Facing::Off { icons::ONE_PAGE } else { icons::TWO_PAGES },
                                     if facing == Facing::Off { "Facing pages" } else { "Single pages" },
                                     "s",
                                 )
@@ -492,7 +492,7 @@ impl Flyleaf {
                                         cx.notify();
                                     })),
                             )
-                            .child(button("out", "\u{E738}", "Zoom out", "-").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("out", icons::SUBTRACT, "Zoom out", "-").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("-", false, w, cx);
                                 cx.notify();
                             })))
@@ -518,7 +518,7 @@ impl Flyleaf {
                                         cx.notify();
                                     })),
                             )
-                            .child(button("in", "\u{E710}", "Zoom in", "+").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                            .child(button("in", icons::ADD, "Zoom in", "+").on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.pdf_key("+", false, w, cx);
                                 cx.notify();
                             })))
@@ -553,19 +553,20 @@ impl Flyleaf {
                     .overflow_x_scroll()
                     .child(div().relative().h_full().w(px(pane.max(widest))).child(pages_list).child(wheel_layer(
                         cx.listener(|this, e: &ScrollEvent, w, cx| {
-                            let by = wheel(e);
-                            if by == 0. {
+                            if e.modifiers.secondary(cx) {
+                                this.zoom_by(wheel_zoom(e), w);
+                            } else if !this.nav.scroll.wheel(e) {
                                 return;
-                            }
-                            if e.modifiers.control {
-                                this.pdf_key(if by < 0. { "+" } else { "-" }, false, w, cx);
-                            } else {
-                                this.nav.scroll.by_wheel(by);
                             }
                             cx.stop_propagation();
                             cx.notify();
                         }),
-                    ))),
+                    ).on_pinch(cx.listener(|this, e: &PinchEvent, w, cx| {
+                        // About as far as one step goes, so the page keeps up with your fingers.
+                        this.zoom_by(e.delta / 0.15, w);
+                        cx.stop_propagation();
+                        cx.notify();
+                    })))),
                 )
                 .child(timeline),
             )
@@ -690,6 +691,16 @@ impl Flyleaf {
             _ => return self.pdf_set(key, shift, window),
         }
         true
+    }
+
+    /// Zoom in, or out if it's negative. Parts of a step add up until there's a whole one.
+    fn zoom_by(&mut self, steps: f32, window: &Window) {
+        self.nav.zooming += steps;
+        while self.nav.zooming.abs() >= 1. {
+            let step = self.nav.zooming.signum();
+            self.nav.zooming -= step;
+            self.pdf_set(if step > 0. { "+" } else { "-" }, false, window);
+        }
     }
 
     /// The keys that go to an end, or change how the pages are set out.

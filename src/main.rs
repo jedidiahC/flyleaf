@@ -7,28 +7,29 @@
 //! - `books`: files on disk and what's inside them. It never touches the window.
 //! - `store`: what's remembered between runs.
 //!
+//! What differs between Windows and macOS is kept in two places: `app::frame` for the window's edges, and
+//! the `platform` crate for everything else.
+//!
 //! `src/bin` has the two programs that run beside it: the MCP server, and the Obsidian plugin.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod books;
 mod control;
-mod data_dir;
 mod gallery;
 mod plugins;
 mod reader;
 mod shelf;
 mod store;
-mod system;
 mod ui;
 mod welcome;
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use std::{borrow::Cow, path::PathBuf};
 
 /// `flyleaf [library folder] [--open <title or path>]`
 fn main() {
-    data_dir::move_in();
+    platform::move_in();
     let mut root = None;
     let mut open = None;
     let mut args = std::env::args().skip(1);
@@ -54,12 +55,14 @@ fn main() {
             font!("Literata-400i"),
             font!("Literata-600"),
             font!("Literata-600i"),
+            font!("icons/FlyleafIcons"),
         ];
         if let Err(e) = cx.text_system().add_fonts(fonts) {
             eprintln!("fonts: {e:#}");
         }
         ui::input::bind_keys(cx);
-        cx.set_reduce_motion(system::wants_stillness());
+        app::frame::set_up(cx);
+        cx.set_reduce_motion(platform::wants_stillness());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -74,8 +77,11 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some("flyleaf".into()),
                     appears_transparent: true,
-                    traffic_light_position: None,
+                    // In the middle of our bar, which is taller than the usual one.
+                    traffic_light_position: Some(point(px(13.), px((app::frame::BAR - 14.) / 2.))),
                 }),
+                // Only macOS asks. The bar moves the window itself, so dragging a tab doesn't.
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             },
             move |window, cx| cx.new(|cx| app::Flyleaf::new(root, open, window, cx)),

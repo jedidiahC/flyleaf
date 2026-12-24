@@ -1,5 +1,5 @@
 //! Small pieces every screen shares.
-use crate::ui::theme::Theme;
+use crate::ui::{icons, theme::Theme};
 use gpui::{Div, ElementId, FontWeight, Rgba, SharedString, Stateful, div, prelude::*, px};
 
 pub fn heading(text: &'static str) -> Div {
@@ -17,7 +17,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<SharedString>, ink:
         .rounded(px(6.))
         .text_color(ink)
         .text_size(px(14.))
-        .font_family("Segoe Fluent Icons")
+        .font_family(icons::FONT)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(|s| s.opacity(0.6))
@@ -42,7 +42,7 @@ pub fn commas(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

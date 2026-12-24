@@ -2,7 +2,7 @@
 use crate::{
     app::{Flyleaf, Screen},
     books::pixels,
-    ui::{motion::{Arrive, POPOVER, glide}, scroll::{Scroller, wheel}, theme::{Mode, Tint, bar}, widgets::sheet},
+    ui::{motion::{Arrive, POPOVER, glide}, scroll::Scroller, theme::{Mode, Tint, bar}, widgets::sheet},
 };
 use gpui::{
     AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, ListOffset, ListState,
@@ -25,6 +25,8 @@ pub struct Nav {
     /// First half of a two-key command: `g`, `m` or `'`.
     prefix: Option<char>,
     pub scroll: Scroller,
+    /// Part of a step of zoom, from a pinch that hasn't gone far enough yet.
+    pub zooming: f32,
     pub back: Vec<ListOffset>,
     forward: Vec<ListOffset>,
     pub contents: bool,
@@ -452,7 +454,7 @@ impl Flyleaf {
                         }),
                     )
                     .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
-                        this.nav.scroll.by_wheel(wheel(e));
+                        this.nav.scroll.wheel(e);
                         cx.notify();
                     })),
             )

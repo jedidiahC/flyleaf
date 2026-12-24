@@ -6,7 +6,6 @@ use crate::{
     app::{Flyleaf, covers::COVER_MAX_BYTES},
     books::library::{self, Book, Format},
     store,
-    system,
     ui::{cover::hash, input::TextInput, motion::ease, theme::{Mode, Theme}, widgets::{commas, count, heading}},
     welcome::endpaper::{Endpaper, tile_count},
 };
@@ -46,7 +45,7 @@ pub struct Welcome {
     last_tick: f32,
     /// When this leaf came into view.
     turned: f32,
-    /// Folders on this PC that look like libraries. `None` while still looking.
+    /// Folders on this computer that look like libraries. `None` while still looking.
     found: Option<Vec<Found>>,
     cursor: Option<usize>,
     folder: Option<PathBuf>,
@@ -510,7 +509,7 @@ impl Flyleaf {
                         .mb(px(6.))
                         .text_size(px(13.))
                         .text_color(t.ink3)
-                        .child("Found on this PC"),
+                        .child(format!("Found on this {}", platform::COMPUTER)),
                 )
                 .children(offers)
             })
@@ -596,7 +595,11 @@ impl Flyleaf {
         let why = if on_drive(&path) {
             "It\u{2019}s on Google Drive, and Drive isn\u{2019}t answering. Start Drive, then try again.".to_string()
         } else {
-            format!("Windows won\u{2019}t open {}. It may have moved, or its drive may be unplugged.", leaf_name(&path))
+            format!(
+                "{} won\u{2019}t open {}. It may have moved, or its drive may be unplugged.",
+                platform::SYSTEM,
+                leaf_name(&path)
+            )
         };
         leaf()
             .child(heading("That folder is out of reach"))
@@ -661,7 +664,7 @@ impl Flyleaf {
         let t = self.theme;
         let blank = w.name.read(cx).text().is_empty();
         let books = w.arrived.len();
-        let begun = format!("Begun {}.", system::today());
+        let begun = format!("Begun {}.", jiff::Zoned::now().strftime("%-d %B %Y"));
         let line = if books == 0 { begun } else { format!("{}. {begun}", count(books)) };
         leaf()
             .child(
@@ -794,27 +797,18 @@ fn look_around() -> Vec<Found> {
         });
     };
     if let Some(home) = std::env::home_dir() {
-        for (path, place) in [
-            ("Books", "Your folder"),
-            ("Calibre Library", "Your folder"),
-            ("Documents", "This PC"),
-            ("Documents/Books", "Documents"),
-            ("Documents/Calibre Library", "Documents"),
-            ("OneDrive/Documents", "OneDrive"),
-            ("OneDrive/Books", "OneDrive"),
-            ("Downloads", "This PC"),
-        ] {
-            try_one(home.join(path), place, tx.clone());
+        for (path, place) in platform::likely_libraries(&home) {
+            try_one(path, place, tx.clone());
         }
     }
     if let Some(path) = calibre() {
         try_one(path, "Calibre", tx.clone());
     }
-    // Drive picks its own letter. A dead network drive can hang, so each gets a thread.
-    for letter in 'D'..='Z' {
+    // A dead network drive can hang, so each gets a thread.
+    for drive in platform::cloud_drives() {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            for path in shelves_in(&PathBuf::from(format!("{letter}:\\My Drive")), until) {
+            for path in shelves_in(&drive, until) {
                 try_one(path, "Google Drive", tx.clone());
             }
         });
@@ -841,8 +835,7 @@ fn best(mut found: Vec<Found>) -> Vec<Found> {
 
 /// Where Calibre says its library is.
 fn calibre() -> Option<PathBuf> {
-    let file = PathBuf::from(std::env::var_os("APPDATA")?).join("calibre/global.py.json");
-    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(platform::calibre_settings()?).ok()?).ok()?;
     Some(settings.get("library_path")?.as_str()?.into())
 }
 

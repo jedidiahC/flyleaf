@@ -4,7 +4,7 @@ use crate::{
     app::Flyleaf,
     plugins::{self, Field, Kind, Reply},
     store,
-    ui::{input::TextInput, motion::tip, widgets::icon_button},
+    ui::{icons, input::TextInput, motion::tip, widgets::icon_button},
 };
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -235,7 +235,7 @@ impl Flyleaf {
                 )
                 .when(chosen, |d| {
                     d.child(
-                        icon_button(SharedString::from(format!("unpick-{id}-{n}")), "\u{E711}", t.ink3, t.hover)
+                        icon_button(SharedString::from(format!("unpick-{id}-{n}")), icons::CLOSE, t.ink3, t.hover)
                             .size(px(26.))
                             .text_size(px(11.))
                             .tooltip(tip("Use the default", "", t))
@@ -305,9 +305,11 @@ mod tests {
     #[test]
     fn folders_inside_folders() {
         let at = |p: &str| inside("C:/Users/me/vault", Path::new(p));
-        assert_eq!(at("c:\\users\\me\\Vault\\\u{1F4DA} Shelf\\Notes").unwrap(), "\u{1F4DA} Shelf/Notes");
-        assert_eq!(at("C:\\Users\\me\\vault").unwrap(), "");
-        assert_eq!(at("C:\\Users\\me\\vault two\\x"), None);
-        assert_eq!(at("C:\\Users"), None);
+        assert_eq!(at("c:/users/me/Vault/\u{1F4DA} Shelf/Notes").unwrap(), "\u{1F4DA} Shelf/Notes");
+        assert_eq!(at("C:/Users/me/vault").unwrap(), "");
+        assert_eq!(at("C:/Users/me/vault two/x"), None);
+        assert_eq!(at("C:/Users"), None);
+        #[cfg(windows)]
+        assert_eq!(at("c:\\users\\me\\Vault\\Shelf\\Notes").unwrap(), "Shelf/Notes");
     }
 }

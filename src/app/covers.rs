@@ -1,4 +1,4 @@
-//! Real covers: found on this PC or taken out of the book, a few at a time, for books on screen.
+//! Real covers: found on this computer or taken out of the book, a few at a time, for books on screen.
 use crate::{
     app::Flyleaf,
     books::{epub, fetch, library::{Book, Format}, pdf::PdfEngine, pixels},
@@ -211,7 +211,7 @@ fn fetch_cover(book: &Book, engine: &PdfEngine) -> Result<Art> {
     };
     let file = cover_file(&book.key());
     fs::create_dir_all(file.parent().unwrap())?;
-    let rgb: Vec<u8> = bitmap.bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let rgb: Vec<u8> = bitmap.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
     if let Some(jpg) = image::RgbImage::from_raw(bitmap.width, bitmap.height, rgb) {
         jpg.save(file)?;
     }

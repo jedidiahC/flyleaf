@@ -1,6 +1,7 @@
 # Writing a plugin
 
-A plugin is a folder with a `plugin.json` in it, inside `%LOCALAPPDATA%\flyleaf\plugins`. The folder's name is the
+A plugin is a folder with a `plugin.json` in it, inside `%LOCALAPPDATA%\flyleaf\plugins` on Windows or
+`~/Library/Application Support/flyleaf/plugins` on a Mac. The folder's name is the
 plugin's id. Turn it on in Settings, at the bottom of the library's sidebar.
 
 flyleaf starts the program the first time its panel is opened, keeps it running, and talks to it over stdin and stdout.
@@ -24,9 +25,9 @@ It runs with your permissions and isn't sandboxed.
 |---|---|
 | `flyleaf` | Version of this protocol: `1` |
 | `name` | Shown on the button and in the list |
-| `run` | Program and arguments. The program is looked for in the plugin's folder, next to `flyleaf.exe`, then on the `PATH`. It starts in the plugin's folder |
+| `run` | Program and arguments. The program is looked for in the plugin's folder, next to flyleaf's own program, then on the `PATH`. It starts in the plugin's folder |
 | `about` | Optional. One line for the list |
-| `icon` | Optional. A [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font) character |
+| `icon` | Optional. A [Segoe Fluent Icons](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font) character. A Mac has only [the ones flyleaf draws](../src/ui/icons.rs), and shows a puzzle piece for the rest |
 | `key` | Optional. Opens the panel from a book. Keys flyleaf already uses keep their meaning |
 | `search` | Optional. What the empty search field says |
 | `settings` | Optional. Things people can set, described below |

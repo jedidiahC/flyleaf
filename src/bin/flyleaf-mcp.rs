@@ -1,15 +1,12 @@
 //! The MCP server agents start. It speaks MCP on stdio and passes each call to the running flyleaf
 //! window, opening one if there isn't one. It holds no state of its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#[path = "../data_dir.rs"]
-mod data_dir;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpStream,
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -129,7 +126,7 @@ fn respond(message: &Value, call: impl Fn(&str, &Value) -> Result<Value>) -> Opt
 // ---- the line to the app ----
 
 fn connect() -> Option<(TcpStream, Value)> {
-    let door = std::fs::read(data_dir::data_dir().join("control.json")).ok()?;
+    let door = std::fs::read(platform::data_dir().join("control.json")).ok()?;
     let door: Value = serde_json::from_slice(&door).ok()?;
     let port = u16::try_from(door["port"].as_u64()?).ok()?;
     let to = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -138,20 +135,11 @@ fn connect() -> Option<(TcpStream, Value)> {
 }
 
 fn launch() -> Result<()> {
-    let exe = std::env::current_exe()?.with_file_name(format!("flyleaf{}", std::env::consts::EXE_SUFFIX));
+    let exe = platform::sibling("flyleaf")?;
     if !exe.exists() {
         bail!("flyleaf isn't running, and {} is missing.", exe.display());
     }
-    // Explorer starts it as if you had double-clicked it, so it outlives the agent that asked.
-    let mut command = if cfg!(windows) && std::env::var_os("FLYLEAF_DATA").is_none() {
-        let mut c = Command::new("explorer.exe");
-        c.arg(&exe);
-        c
-    } else {
-        Command::new(&exe)
-    };
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("starting flyleaf")?;
-    Ok(())
+    platform::start_app(&exe).context("starting flyleaf")
 }
 
 fn call_flyleaf(tool: &str, args: &Value) -> Result<Value> {

@@ -29,7 +29,7 @@ pub fn apply_paper(bitmap: &mut Bitmap, paper: Paper) {
     match paper {
         Paper::White => {}
         Paper::Dim => {
-            for p in bitmap.bgra.chunks_exact_mut(4) {
+            for p in bitmap.bgra.as_chunks_mut::<4>().0 {
                 for (v, tone) in p.iter_mut().zip([0xD1u32, 0xD7, 0xDA]) {
                     *v = (*v as u32 * tone / 255) as u8;
                 }
@@ -38,7 +38,7 @@ pub fn apply_paper(bitmap: &mut Bitmap, paper: Paper) {
         Paper::Dark => {
             const WHITE: [f32; 3] = [0x20 as f32, 0x1D as f32, 0x1D as f32];
             const BLACK: [f32; 3] = [0xCC as f32, 0xD0 as f32, 0xD2 as f32];
-            for p in bitmap.bgra.chunks_exact_mut(4) {
+            for p in bitmap.bgra.as_chunks_mut::<4>().0 {
                 let (b, g, r) = (p[0] as f32, p[1] as f32, p[2] as f32);
                 let lum = (0.114 * b + 0.587 * g + 0.299 * r) / 255.;
                 let spread = b.max(g).max(r) - b.min(g).min(r);

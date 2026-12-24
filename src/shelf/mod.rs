@@ -9,7 +9,7 @@ mod toolbar;
 use crate::{
     app::Flyleaf,
     books::library::Format,
-    ui::{motion::{Arrive, glide}, scroll::{wheel, wheel_layer}, widgets::count},
+    ui::{motion::{Arrive, glide}, scroll::wheel_layer, widgets::count},
 };
 use gpui::{
     AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, ListAlignment, ListState, ScrollEvent, Window, div, list,
@@ -136,9 +136,7 @@ impl Flyleaf {
                             .min_h_0()
                             .child(items)
                             .child(wheel_layer(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                                let by = wheel(e);
-                                if by != 0. {
-                                    this.grid_scroll.by(by);
+                                if this.grid_scroll.wheel(e) {
                                     cx.stop_propagation();
                                     cx.notify();
                                 }

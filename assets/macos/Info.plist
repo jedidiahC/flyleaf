@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.jedidiahc.flyleaf</string>
+	<key>CFBundleName</key>
+	<string>flyleaf</string>
+	<key>CFBundleDisplayName</key>
+	<string>flyleaf</string>
+	<key>CFBundleExecutable</key>
+	<string>flyleaf</string>
+	<key>CFBundleIconFile</key>
+	<string>flyleaf</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>VERSION</string>
+	<key>CFBundleVersion</key>
+	<string>VERSION</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>OLDEST</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.books</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>To read the books you keep there. flyleaf never changes them.</string>
+</dict>
+</plist>

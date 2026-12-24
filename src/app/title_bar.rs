@@ -1,9 +1,9 @@
 //! The window's own title bar.
 use crate::{
-    app::{Flyleaf, Screen},
+    app::{Flyleaf, Screen, frame},
     ui::{motion::{self, along, glide, tip, within}, theme::{alpha, mix}},
 };
-use gpui::{AnimationExt, Context, Div, FontWeight, Rgba, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{AnimationExt, Context, Div, FontWeight, Rgba, Window, div, prelude::*, px};
 use std::time::Instant;
 
 /// How far the logomark brightens under the pointer. The rest is kept for being home.
@@ -60,22 +60,6 @@ impl Flyleaf {
             }
             _ => (bg, ink, mark),
         };
-        let hover = Rgba { a: 0.12, ..ink };
-        let button = |id: &'static str, icon: &'static str, area: WindowControlArea, hover: Rgba| {
-            div()
-                .id(id)
-                .w(px(46.))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(10.))
-                .font_family("Segoe Fluent Icons")
-                .occlude()
-                .window_control_area(area)
-                .hover(move |s| s.bg(hover))
-                .child(icon)
-        };
         let home = div()
             .id("home")
             .flex_none()
@@ -105,8 +89,9 @@ impl Flyleaf {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(40.))
+            .h(px(frame::BAR))
             .w_full()
+            .pl(px(frame::margin(window)))
             .bg(bg)
             .text_color(ink)
             .child(home)
@@ -114,14 +99,7 @@ impl Flyleaf {
                 d.child(div().max_w(px(420.)).truncate().text_color(t.ink2).child(format!("{}\u{2019}s library", self.state.name)))
             })
             .child(tabs)
-            .child(div().flex_1().min_w(px(48.)).h_full().window_control_area(WindowControlArea::Drag))
-            .child(button("min", "\u{E921}", WindowControlArea::Min, hover))
-            .child(button(
-                "max",
-                if window.is_maximized() { "\u{E923}" } else { "\u{E922}" },
-                WindowControlArea::Max,
-                hover,
-            ))
-            .child(button("close", "\u{E8BB}", WindowControlArea::Close, gpui::rgb(0xC42B1C)))
+            .child(frame::handle().flex_1().min_w(px(48.)).h_full())
+            .children(frame::buttons(window, ink))
     }
 }

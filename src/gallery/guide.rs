@@ -1,7 +1,7 @@
 //! The page behind New gallery: what galleries are, and how to connect an assistant that can make one.
 use crate::{
     app::Flyleaf,
-    ui::{cover::motif, theme::Theme, widgets::heading},
+    ui::{icons, cover::motif, theme::Theme, widgets::heading},
 };
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
@@ -28,8 +28,7 @@ const ASKS: [(&str, &str); 3] = [
 
 /// The server comes in the same folder as the app.
 fn server() -> Option<PathBuf> {
-    let path = std::env::current_exe().ok()?.with_file_name("flyleaf-mcp.exe");
-    path.exists().then_some(path)
+    platform::sibling("flyleaf-mcp").ok().filter(|path| path.exists())
 }
 
 fn claude_command(server: &Path) -> String {
@@ -68,7 +67,7 @@ impl Flyleaf {
                     .flex_1()
                     .min_w_0()
                     .line_height(px(21.))
-                    .when(code, |d| d.font_family("Consolas").text_size(px(13.)))
+                    .when(code, |d| d.font_family(platform::MONOSPACE).text_size(px(13.)))
                     .child(words),
             )
             .child(
@@ -124,6 +123,11 @@ impl Flyleaf {
 
         let connect = div().flex().flex_col().gap(px(12.)).child(heading("Connect your assistant"));
         let connect = match server() {
+            Some(path) if platform::will_move(&path) => connect.child(small(
+                t,
+                "Move flyleaf to your Applications folder and open it from there first. The command to connect depends on \
+                 where flyleaf is.",
+            )),
             Some(path) => connect
                 .child(small(t, "flyleaf comes with an MCP server. To add it to Claude Code, run this in a terminal:"))
                 .child(self.copies(0, claude_command(&path), true, cx))
@@ -131,8 +135,8 @@ impl Flyleaf {
                 .child(self.copies(1, path.display().to_string(), true, cx)),
             None => connect.child(small(
                 t,
-                "flyleaf-mcp.exe is missing. It belongs in the same folder as flyleaf.exe, so unzip the download again and \
-                 keep its files together.",
+                "The program that connects assistants is missing. It comes with flyleaf, so get the download again and keep its \
+                 files together.",
             )),
         };
         let met = self.state.assistant;
@@ -145,12 +149,12 @@ impl Flyleaf {
                     .text_size(px(13.))
                     .text_color(if met { t.ink } else { t.ink3 })
                     .when(met, |d| {
-                        d.child(div().font_family("Segoe Fluent Icons").text_size(px(12.)).child("\u{E73E}"))
+                        d.child(div().font_family(icons::FONT).text_size(px(12.)).child(icons::TICK))
                     })
                     .child(if met {
-                        "An assistant has used flyleaf on this PC."
+                        format!("An assistant has used flyleaf on this {}.", platform::COMPUTER)
                     } else {
-                        "No assistant has used flyleaf yet. This changes when one does."
+                        "No assistant has used flyleaf yet. This changes when one does.".into()
                     }),
             )
             .child(small(

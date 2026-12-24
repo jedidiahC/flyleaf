@@ -7,10 +7,11 @@ use windows::{
         System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile},
         UI::Shell::{
             ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_PROGID, AssocQueryStringW, IShellLinkW,
-            SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
+            SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW, ShellLink,
         },
+        UI::WindowsAndMessaging::SW_SHOWNORMAL,
     },
-    core::{HSTRING, Interface, PCWSTR, PWSTR, Result},
+    core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w},
 };
 use windows_registry::CURRENT_USER;
 
@@ -203,9 +204,12 @@ fn ask(ending: &str, what: ASSOCSTR) -> Option<String> {
 
 /// Flyleaf's own page in Settings, Default apps. Windows doesn't let an app make the choice itself.
 pub fn choose_reader() {
-    let mut open = std::process::Command::new("explorer.exe");
-    if let Err(e) = open.arg("ms-settings:defaultapps?registeredAppUser=flyleaf").spawn() {
-        eprintln!("opening Settings: {e}");
+    // Not by way of explorer.exe, which takes a link with a question mark in it for a folder and opens Documents.
+    let page = w!("ms-settings:defaultapps?registeredAppUser=flyleaf");
+    let opened = unsafe { ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // It answers with a number, and anything up to 32 is an error.
+    if opened.0 as usize <= 32 {
+        eprintln!("opening Settings: error {}", opened.0 as usize);
     }
 }
 

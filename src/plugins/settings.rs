@@ -305,9 +305,11 @@ mod tests {
     #[test]
     fn folders_inside_folders() {
         let at = |p: &str| inside("C:/Users/me/vault", Path::new(p));
-        assert_eq!(at("c:\\users\\me\\Vault\\\u{1F4DA} Shelf\\Notes").unwrap(), "\u{1F4DA} Shelf/Notes");
-        assert_eq!(at("C:\\Users\\me\\vault").unwrap(), "");
-        assert_eq!(at("C:\\Users\\me\\vault two\\x"), None);
-        assert_eq!(at("C:\\Users"), None);
+        assert_eq!(at("c:/users/me/Vault/\u{1F4DA} Shelf/Notes").unwrap(), "\u{1F4DA} Shelf/Notes");
+        assert_eq!(at("C:/Users/me/vault").unwrap(), "");
+        assert_eq!(at("C:/Users/me/vault two/x"), None);
+        assert_eq!(at("C:/Users"), None);
+        #[cfg(windows)]
+        assert_eq!(at("c:\\users\\me\\Vault\\Shelf\\Notes").unwrap(), "Shelf/Notes");
     }
 }

@@ -31,6 +31,7 @@ things are by eye. Books without a cover get one drawn for them, always the same
 - The timeline down the right shows chapters, your marks and how far you've come. Hover to preview, click to jump
 - Tabs keep several books open, and flyleaf starts on the one you were last reading
 - PDFs can show facing pages, and their paper can follow the theme
+- Scrolling glides, and a PDF page that fits comes to rest in the middle of the window
 - Your place, zoom, colours and text size are remembered for each book
 
 Press `?` in a book for all the keys. The ones worth knowing:
@@ -80,8 +81,15 @@ claude mcp add --scope user flyleaf -- <where you put it>\flyleaf-mcp.exe
 Other MCP clients take the same path as their command. It controls the window you have open, or opens one. The app listens
 on 127.0.0.1 only, with a new token each run.
 
+### Galleries
+
 Agents can also build **galleries**: library pages of their own, such as a course with steps to tick off, a reading list
 with notes and page ranges, or a shelf that fills itself from a search.
+
+![A gallery called How to Make a Monster: a course of six gothic tales, each with a note, the first two ticked off](docs/gallery.png)
+
+Ask for one in your own words, or copy a prompt from **New gallery**. Leave that page open and the gallery appears there
+when it's made.
 
 ## Plugins
 

@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{path::PathBuf, time::{Duration, Instant}};
 
 const READ_CHARS: usize = 30_000;
 
@@ -112,6 +112,10 @@ fn text(s: impl Into<String>) -> Vec<Value> {
 pub async fn run(this: WeakEntity<Flyleaf>, calls: async_channel::Receiver<Call>, cx: &mut AsyncWindowContext) {
     while let Ok(call) = calls.recv().await {
         let this = this.clone();
+        if let Some(done) = from_flyleaf(&this, &call, cx) {
+            let _ = call.reply.send(done).await;
+            continue;
+        }
         this.update(cx, |this, cx| {
             if !this.state.assistant {
                 this.state.assistant = true;
@@ -126,6 +130,37 @@ pub async fn run(this: WeakEntity<Flyleaf>, calls: async_channel::Receiver<Call>
             let _ = call.reply.send(result).await;
         })
         .detach();
+    }
+}
+
+/// Things flyleaf asks itself, from a second copy or from setup. No agent is involved, so none is noted.
+fn from_flyleaf(this: &WeakEntity<Flyleaf>, call: &Call, cx: &mut AsyncWindowContext) -> Option<Result<Vec<Value>>> {
+    #[derive(Deserialize)]
+    struct File {
+        path: PathBuf,
+    }
+    match call.tool.as_str() {
+        door::OPEN_FILE => Some(args::<File>(call.args.clone()).and_then(|file| {
+            this.update_in(cx, |this, window, cx| {
+                window.activate_window();
+                let done = this.open_file(&file.path, cx);
+                window.focus(&this.focus, cx);
+                done
+            })??;
+            Ok(text("Opened."))
+        })),
+        door::QUIT => {
+            this.update(cx, |this, _| this.remember_place()).ok();
+            super::close();
+            // Long enough for the answer to get out of the door first.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                cx.update(|_, cx| cx.quit()).ok();
+            })
+            .detach();
+            Some(Ok(text("Closing.")))
+        }
+        _ => None,
     }
 }
 

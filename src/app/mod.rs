@@ -33,6 +33,17 @@ pub enum Screen {
     Epub(EpubReader),
 }
 
+/// What flyleaf was started with.
+#[derive(Default)]
+pub struct Start {
+    /// The folder to use as the library from now on.
+    pub library: Option<PathBuf>,
+    /// A book on the shelf, by title or path.
+    pub book: Option<String>,
+    /// A file from anywhere.
+    pub file: Option<PathBuf>,
+}
+
 pub struct Flyleaf {
     pub books: Vec<Book>,
     pub shown: Vec<usize>,
@@ -91,6 +102,8 @@ pub struct Flyleaf {
     pub plugin_ticket: u64,
     /// The sheet for turning plugins on and off is open.
     pub managing: bool,
+    /// Which app opens PDFs and EPUBs, as of when the sheet opened or the window last came to the front.
+    pub readers: Option<Vec<platform::Reader>>,
     /// Settings on that sheet, by plugin.
     pub settings: HashMap<String, Settings>,
     /// First `g` of `gg` on the shelf.
@@ -107,14 +120,13 @@ pub struct Flyleaf {
 
 impl Flyleaf {
     pub fn new(
-        root: Option<PathBuf>,
-        open: Option<String>,
+        start: Start,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut state: State = store::load("state.json").unwrap_or_default();
-        if root.is_some() {
-            state.root = root;
+        if start.library.is_some() {
+            state.root = start.library;
         }
         if state.font_size < 14. {
             state.font_size = 20.;
@@ -131,6 +143,13 @@ impl Flyleaf {
         let subs = vec![
             cx.observe(&panel_search, |this, _, cx| this.panel_typed(cx)),
             cx.observe(&search, |this, _, cx| this.refilter(cx)),
+            // You may be back from choosing in Settings.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if this.managing && window.is_window_active() {
+                    this.readers = platform::readers();
+                    cx.notify();
+                }
+            }),
             cx.on_app_quit(|this, _| {
                 this.remember_place();
                 control::close();
@@ -190,13 +209,14 @@ impl Flyleaf {
             panel_search,
             plugin_ticket: 0,
             managing: false,
+            readers: None,
             settings: HashMap::new(),
             shelf_g: false,
             engine: PdfEngine::start(),
             focus,
             welcome: None,
             first: Vec::new(),
-            open_on_start: open,
+            open_on_start: start.book,
             _subs: subs,
         };
         if this.state.root.is_none() {
@@ -207,6 +227,9 @@ impl Flyleaf {
             && Some(&root) == this.state.root.as_ref()
         {
             this.set_books(books, cx);
+        }
+        if let Some(file) = &start.file {
+            let _ = this.open_file(file, cx);
         }
         this.rescan(cx);
         match control::listen() {
@@ -220,6 +243,9 @@ impl Flyleaf {
     pub fn save_state(&mut self) {
         if !self.restoring {
             self.state.tabs = self.tabs.iter().map(|t| t.book.key()).collect();
+            let shelved = |t: &&Tab| self.books.iter().any(|b| b.path == t.book.path);
+            self.state.visitors =
+                self.tabs.iter().filter(|t| !shelved(t)).map(|t| t.book.path.clone()).collect();
             if let Some(b) = &self.book {
                 self.state.last_tab = Some(b.key());
             }

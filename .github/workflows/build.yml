@@ -47,6 +47,7 @@ jobs:
           name: package-${{ matrix.name }}
           path: |
             target/dist/*.zip
+            target/dist/*.exe
             target/dist/*.dmg
           if-no-files-found: error
 
@@ -61,6 +62,6 @@ jobs:
         with:
           pattern: package-*
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "flyleaf ${GITHUB_REF_NAME#v}" *.zip *.dmg
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "flyleaf ${GITHUB_REF_NAME#v}" *.zip *.exe *.dmg
         env:
           GH_TOKEN: ${{ github.token }}

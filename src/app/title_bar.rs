@@ -1,32 +1,13 @@
 //! The window's own title bar.
 use crate::{
     app::{Flyleaf, Screen, frame},
-    ui::{motion::{self, along, glide, tip, within}, theme::{alpha, mix}},
+    ui::{motion::{self, along, glide, tip, within}, theme::mix, widgets::logomark},
 };
-use gpui::{AnimationExt, Context, Div, FontWeight, Rgba, Window, div, prelude::*, px};
+use gpui::{AnimationExt, Context, Div, Window, div, prelude::*, px};
 use std::time::Instant;
 
 /// How far the logomark brightens under the pointer. The rest is kept for being home.
 const OFFERED: f32 = 0.5;
-
-/// The icon's two leaves, then the name. `lit` goes from 0, muted, to 1, full ink.
-fn logomark(ink: Rgba, lit: f32) -> Div {
-    let lit = lit.clamp(0., 1.);
-    let tone = |rest: f32, full: f32| alpha(ink, rest + (full - rest) * lit);
-    // Same corners as assets/icon/flyleaf-16.svg.
-    let leaf = || div().w(px(14.)).h(px(8.));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .child(
-            div()
-                .flex_none()
-                .child(leaf().rounded_tl(px(3.)).rounded_br(px(8.)).bg(tone(0.32, 0.55)))
-                .child(leaf().rounded_bl(px(3.)).rounded_tr(px(8.)).bg(tone(0.6, 1.))),
-        )
-        .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).text_color(tone(0.6, 1.)).child("flyleaf"))
-}
 
 impl Flyleaf {
     pub fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {

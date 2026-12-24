@@ -1,3 +1,6 @@
+pub mod install;
+
+pub use install::{choose_reader, readers};
 use std::{
     env::var_os,
     ffi::c_void,

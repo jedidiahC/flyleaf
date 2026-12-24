@@ -1,0 +1,12 @@
+[package]
+name = "door"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Finding the flyleaf that's running, and asking it things"
+
+[dependencies]
+anyhow = "1.0.105"
+platform = { path = "../platform" }
+serde_json = "1.0.157"

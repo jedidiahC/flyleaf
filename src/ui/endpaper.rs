@@ -25,6 +25,8 @@ pub struct Endpaper {
     pub lit: Vec<(f32, usize)>,
     /// When it started sorting itself, and every book's letter in shelf order.
     pub sorted: Option<(f32, Vec<usize>)>,
+    /// When each tile went blank again, in the order they were lit.
+    pub cleared: Vec<f32>,
 }
 
 pub fn tile_count(width: f32, height: f32) -> usize {
@@ -66,9 +68,18 @@ impl Endpaper {
         }
     }
 
+    /// Blank tiles again, up to `want` of them. Only uninstalling does.
+    #[cfg(windows)]
+    pub fn clear(&mut self, want: usize, now: f32) {
+        while self.cleared.len() < want {
+            self.cleared.push(now);
+        }
+    }
+
     /// Still changing colour at `now`.
     pub fn moving(&self, now: f32) -> bool {
         self.lit.last().is_some_and(|l| now < l.0 + FADE)
+            || self.cleared.last().is_some_and(|from| now < from + FADE)
             // The last tile waits for the rows before it.
             || self.sorted.as_ref().is_some_and(|s| now < s.0 + 2.)
     }
@@ -81,6 +92,10 @@ impl Endpaper {
         let mut lit = vec![None; n];
         for (&at, l) in order(n).iter().zip(&self.lit) {
             lit[at] = Some(*l);
+        }
+        let mut cleared = vec![None; n];
+        for (&at, from) in order(n).iter().zip(&self.cleared) {
+            cleared[at] = Some(*from);
         }
         let how_far = |from: f32| if still { 1. } else { ease((now - from) / FADE) };
         for (i, (shape, tone)) in pattern(n).into_iter().enumerate() {
@@ -98,6 +113,10 @@ impl Endpaper {
             {
                 let wait = row as f32 * 0.045 + col as f32 * 0.018;
                 blend(letters[i * letters.len() / n], how_far(from + wait));
+            }
+            if let Some(from) = cleared[i] {
+                let k = how_far(from);
+                now_colours = (mix(now_colours.0, t.sunk, k), mix(now_colours.1, t.hover, k));
             }
             // On whole screen pixels, so neighbours neither gap nor overlap.
             let snap = |n: usize| (n as f32 * side * scale).round() / scale;

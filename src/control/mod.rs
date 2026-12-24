@@ -1,4 +1,5 @@
-//! The door agents come in by. `flyleaf-mcp` connects here over loopback with a token only this user can read.
+//! The door agents come in by. `flyleaf-mcp` connects here over loopback with a token only this user can
+//! read. A second flyleaf uses it too, to pass on the file it was asked to open. The `door` crate is the way in.
 mod tools;
 
 pub use tools::run;
@@ -25,7 +26,7 @@ pub fn listen() -> Result<async_channel::Receiver<Call>> {
     getrandom::fill(&mut secret).map_err(|e| anyhow!("no randomness: {e}"))?;
     let token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
     let door = json!({ "port": listener.local_addr()?.port(), "token": token, "pid": std::process::id() });
-    store::save("control.json", &door)?;
+    store::save(door::ADDRESS, &door)?;
     let (tx, rx) = async_channel::unbounded();
     std::thread::Builder::new().name("control".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -42,9 +43,9 @@ pub fn listen() -> Result<async_channel::Receiver<Call>> {
 
 /// Take the address down, unless a newer window has already put up its own.
 pub fn close() {
-    let ours = store::load::<Value>("control.json").is_some_and(|d| d["pid"] == std::process::id());
+    let ours = store::load::<Value>(door::ADDRESS).is_some_and(|d| d["pid"] == std::process::id());
     if ours {
-        let _ = std::fs::remove_file(store::data_dir().join("control.json"));
+        let _ = std::fs::remove_file(store::data_dir().join(door::ADDRESS));
     }
 }
 

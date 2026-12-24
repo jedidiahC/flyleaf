@@ -2,7 +2,7 @@
 use crate::{
     app::Flyleaf,
     plugins,
-    ui::{icons, motion::{Arrive, POPOVER}, widgets::sheet},
+    ui::{icons, motion::{Arrive, POPOVER}, widgets::{sheet, switch}},
 };
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window, div, prelude::*, px};
 
@@ -11,6 +11,7 @@ impl Flyleaf {
         // Look again, so one you've just added is there.
         self.plugins = plugins::find(std::mem::take(&mut self.plugins));
         self.managing = true;
+        self.readers = platform::readers();
         let on: Vec<String> = self.plugins_on().map(|(p, _)| p.id.clone()).collect();
         for id in on {
             self.load_settings(&id, cx);
@@ -51,16 +52,6 @@ impl Flyleaf {
                 };
                 let more = p.manifest.as_ref().ok().filter(|_| on).map(|m| self.settings_view(&p.id, m.key, cx));
                 let id = p.id.clone();
-                let switch = div()
-                    .flex_none()
-                    .w(px(40.))
-                    .h(px(22.))
-                    .p(px(3.))
-                    .flex()
-                    .rounded_full()
-                    .bg(if on { t.sel } else { t.line })
-                    .when(on, |d| d.justify_end())
-                    .child(div().size(px(16.)).rounded_full().bg(if on { t.sel_ink } else { t.ink3 }));
                 let head = div()
                     .id(("plugin", i))
                     .flex()
@@ -77,7 +68,7 @@ impl Flyleaf {
                             .child(div().text_size(px(13.)).text_color(t.ink2).child(about)),
                     )
                     .when(p.manifest.is_ok(), |d| {
-                        d.cursor_pointer().hover(|s| s.bg(t.hover)).child(switch).on_click(
+                        d.cursor_pointer().hover(|s| s.bg(t.hover)).child(switch(on, t)).on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| this.turn_plugin(&id, !on, cx)),
                         )
                     });
@@ -123,6 +114,45 @@ impl Flyleaf {
                 this.show_guide();
                 cx.notify();
             }));
+        let opens = self.readers.as_deref().map(|readers| {
+            let all = readers.iter().all(|r| r.ours);
+            let line = readers
+                .iter()
+                .map(|r| match &r.app {
+                    _ if r.ours => format!("{} open in flyleaf.", r.kind),
+                    Some(app) => format!("{} open in {app}.", r.kind),
+                    None => format!("Nothing opens {} yet.", r.kind),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            div()
+                .id("opens")
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(t.hover))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(icons::FONT)
+                        .text_size(px(18.))
+                        .child(if all { icons::TICK } else { icons::ONE_PAGE }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Open books with flyleaf"))
+                        .child(div().text_size(px(13.)).text_color(t.ink2).child(line)),
+                )
+                .child(
+                    div().flex_none().font_family(icons::FONT).text_size(px(12.)).text_color(t.ink3).child(icons::RIGHT),
+                )
+                .on_click(|_, _, _| platform::choose_reader())
+        });
         let size = window.viewport_size();
         let close = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.managing = false;
@@ -149,6 +179,7 @@ impl Flyleaf {
                         .child(div().px(px(12.)).pt(px(12.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Settings"))
                         .child(label("Light"))
                         .child(div().px(px(12.)).pb(px(8.)).child(self.light_switch(cx)))
+                        .when_some(opens, |d, opens| d.child(label("Files")).child(opens))
                         .child(label("Assistants"))
                         .child(assistant)
                         .child(label("Plugins"))

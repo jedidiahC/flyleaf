@@ -1,5 +1,5 @@
-//! `cargo xtask package` builds flyleaf for release and packs it for the system it's run on: a zip on
-//! Windows, a disk image on a Mac. It ends up in target/dist. The release workflow runs the same thing.
+//! `cargo xtask package` builds flyleaf for release and packs it for the system it's run on: a zip and
+//! an installer on Windows, a disk image on a Mac. It ends up in target/dist. The release workflow runs the same thing.
 //!
 //! `cargo xtask smoke` starts what `package` made and reads a book with it, by way of its MCP server.
 #[cfg(target_os = "macos")]
@@ -42,8 +42,9 @@ fn package() -> Result<()> {
         fs::remove_dir_all(&stage)?;
     }
     fs::create_dir_all(&stage)?;
-    let package = os::pack(&built, &stage, &version)?;
-    println!("{}", package.display());
+    for package in os::pack(&built, &stage)? {
+        println!("{}", package.display());
+    }
     Ok(())
 }
 

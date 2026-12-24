@@ -40,6 +40,8 @@ pub struct State {
     /// Books open in tabs, and the one last read.
     pub tabs: Vec<String>,
     pub last_tab: Option<String>,
+    /// The ones among them that aren't on the shelf, by where they are.
+    pub visitors: Vec<PathBuf>,
     /// Whose library it is, if they said.
     pub name: String,
     /// Folders unfolded in the sidebar.

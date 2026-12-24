@@ -1,5 +1,5 @@
 //! `flyleaf.app`, in a disk image with a way into Applications.
-use crate::{PROGRAMS, copy, copy_licences, run};
+use crate::{PROGRAMS, copy, copy_licences, run, version};
 use anyhow::Result;
 use std::{
     fs,
@@ -16,7 +16,8 @@ pub const BUILD_WITH: [(&str, &str); 1] = [("MACOSX_DEPLOYMENT_TARGET", OLDEST)]
 /// Where the programs are, once laid out.
 pub const PROGRAMS_IN: &str = "flyleaf.app/Contents/MacOS";
 
-pub fn pack(built: &Path, stage: &Path, version: &str) -> Result<PathBuf> {
+pub fn pack(built: &Path, stage: &Path) -> Result<Vec<PathBuf>> {
+    let version = &version()?;
     let app = stage.join("flyleaf.app");
     let contents = app.join("Contents");
     for program in PROGRAMS {
@@ -43,11 +44,16 @@ pub fn pack(built: &Path, stage: &Path, version: &str) -> Result<PathBuf> {
         .args(["create", "-quiet", "-ov", "-format", "UDZO", "-fs", "HFS+", "-volname", "flyleaf", "-srcfolder"])
         .arg(stage)
         .arg(&image))?;
-    Ok(image)
+    Ok(vec![image])
 }
 
 fn sign(path: &Path) -> Result<()> {
     run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(path))
+}
+
+/// Dragging the app to Applications is all there is to it, so there's nothing to try.
+pub fn try_installer(_: &Path, _: &Path, _: impl Fn(&Path) -> Result<()>) -> Result<()> {
+    Ok(())
 }
 
 pub fn screenshot(to: &Path) -> Result<()> {

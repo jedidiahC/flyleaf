@@ -1,1 +1,4 @@
+// crates/platform/src/windows/install.rs asks for the last two by number.
 1 ICON "flyleaf.ico"
+2 ICON "pdf.ico"
+3 ICON "epub.ico"
